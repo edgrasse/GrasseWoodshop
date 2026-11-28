@@ -1,8 +1,9 @@
 // EG Custom Woodworking — Service Worker
 // Strategy: network-first for the app HTML, cache-first for fonts/static assets.
 // Bump CACHE_VERSION with every deploy to invalidate old caches immediately.
+// v11 — app v2.0 (Nov 26, 2026): sign-in, logo image files
 
-const CACHE_VERSION = 'egcw-v10';
+const CACHE_VERSION = 'egcw-v11';
 const IMAGE_CACHE = 'egcw-images-v1';
 const APP_SHELL = [
   '/GrasseWoodshop/woodworking-app.html',
