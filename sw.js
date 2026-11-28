@@ -4,8 +4,9 @@
 // v11 — app v2.0 (Nov 26, 2026): sign-in, logo image files
 // v12 — app v2.1 (Nov 28, 2026): review batch 1 (data-loss fixes, save/sync reliability)
 // v13 — app v2.2 (Nov 28, 2026): review batch 2 (safe text display, smaller fixes)
+// v14 — app v2.3 (Nov 28, 2026): review batch 3 (FAQ removed → Account tab, cleanup, UI polish)
 
-const CACHE_VERSION = 'egcw-v13';
+const CACHE_VERSION = 'egcw-v14';
 const IMAGE_CACHE = 'egcw-images-v1';
 const APP_SHELL = [
   '/GrasseWoodshop/woodworking-app.html',
