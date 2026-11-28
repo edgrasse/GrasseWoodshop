@@ -570,6 +570,9 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
       <span class="filter-chip" data-cat="Jigs"                 onclick="toggleCatFilter(this)">🎯 Jigs</span>
       <span class="filter-chip" data-cat="Measuring & Layout"   onclick="toggleCatFilter(this)">📐 Measuring</span>
       <span class="filter-chip" data-cat="Clamps & Workholding" onclick="toggleCatFilter(this)">🗜️ Clamps</span>
+      <span class="filter-chip" data-cat="Finishing"            onclick="toggleCatFilter(this)">🖌️ Finishing</span>
+      <span class="filter-chip" data-cat="Safety"               onclick="toggleCatFilter(this)">🦺 Safety</span>
+      <span class="filter-chip" data-cat="Other"                onclick="toggleCatFilter(this)">🔩 Other</span>
     </div>
     <div id="tool-list"></div>
   </div>
@@ -747,7 +750,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
         <div class="card-title">📦 Add Supply Item</div>
         <div id="i-existing-photo-wrap" style="display:none;margin-bottom:10px;">
           <img id="i-existing-photo-prev" style="width:100%;max-height:140px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;margin-bottom:6px;" onclick="if(this.src)openLightbox(this.src)">
-          <button class="btn btn-secondary btn-sm" style="width:100%;" onclick="document.getElementById('i-scan-file').click()">📷 Replace Photo</button>
+          <button class="btn btn-secondary btn-sm" style="width:100%;" onclick="document.getElementById('i-photo-input').click()">📷 Replace Photo</button>
         </div>
 
         <!-- AI SCAN SECTION -->
@@ -818,6 +821,19 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
           </select>
         </div>
         <div class="form-row"><label>Notes</label><textarea id="i-notes" placeholder="Quantity, specs, any details..."></textarea></div>
+        <!-- v2.2: plain photo picker (no AI) -->
+        <div class="form-row">
+          <label>Photo</label>
+          <div id="i-upload-area-wrap">
+            <div class="photo-upload-area" onclick="document.getElementById('i-photo-input').click()">
+              <div class="pu-icon">📷</div><p>Tap to take photo or choose from library</p>
+            </div>
+          </div>
+          <input type="file" id="i-photo-input" accept="image/*" style="display:none" onchange="onInvPhoto(event)">
+          <div id="i-photo-wrap" style="display:none;margin-top:10px;">
+            <img id="i-photo-prev" style="width:100%;max-height:140px;object-fit:cover;border-radius:8px;border:1px solid var(--border);">
+          </div>
+        </div>
         <button class="btn btn-primary btn-full" onclick="saveInvItem()">💾 Save Item</button>
       </div>
     </div>
@@ -1049,7 +1065,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 const WORKER_URL    = "https://egcw-proxy.ed-53c.workers.dev";
 const SUPABASE_URL  = "https://boousgzchnrrhrlyhday.supabase.co"; // proxied through Worker
 const STORAGE_KEY   = 'egcw_v5'; // bumped to clear duplicate data from previous builds
-const APP_VERSION   = 'v2.1';
+const APP_VERSION   = 'v2.2';
 const APP_BUILD     = 'Nov 28, 2026';
 
 // ════════════════════════════════════════════════════════════════
@@ -1357,6 +1373,13 @@ function tsFields(raw) {
   return { ts: isNaN(n) ? 0 : n, tsRaw: s };
 }
 
+// v2.2: SAFE DISPLAY — every piece of typed or AI-written text goes through these before it
+// becomes part of the page, so a name like  Jake's <b>box</b>  shows exactly as typed.
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const escBr = s => esc(s).replace(/\n/g, '<br>');                                   // text with line breaks
+const safeUrl = u => { const s = String(u || '').trim(); return /^https?:\/\//i.test(s) ? s : ''; };   // only http(s) links
+const jsArg = v => esc(JSON.stringify(v == null ? '' : String(v)));                 // a value inside onclick="…"
+
 // v2.1: one rule for which project list a status belongs to
 const STATUS_LIST = { 'Idea':'ideas', 'Planned':'planned', 'In Progress':'progress', 'Completed':'completed' };
 const statusList = s => STATUS_LIST[s] || 'planned';
@@ -1515,9 +1538,14 @@ function toggleInvView() {
 function toggleProjView(list) {
   const key = 'projViewCompact_'+list;
   window[key] = !window[key];
-  const btn = $('proj-view-btn-'+list);
-  if(btn) btn.textContent = window[key] ? '⊞ Full' : '☰ Compact';
+  updateProjViewBtn();   // v2.2: the button's real id is proj-compact-btn
   renderPList(list);
+}
+function updateProjViewBtn(){
+  const btn=$('proj-compact-btn'); if(!btn) return;
+  const compact=!!window['projViewCompact_'+activePTab];
+  btn.textContent = compact ? '⊞' : '☰';
+  btn.title = compact ? 'Show full cards' : 'Show compact list';
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -1573,9 +1601,8 @@ function closeAllMenus() {
 function menuBtn(id, type) {
   // Returns the ⋯ button HTML for a given item
   const items = menuItemsFor(id, type);
-  const encoded = encodeURIComponent(JSON.stringify(items));
   return `<div class="card-menu-wrap" style="flex-shrink:0;">
-    <button class="card-menu-btn" onclick="event.stopPropagation();cardMenuById('${id}','${type}',this)">⋯</button>
+    <button class="card-menu-btn" onclick="event.stopPropagation();cardMenuById(${jsArg(id)},${jsArg(type)},this)">⋯</button>
   </div>`;
 }
 
@@ -1585,27 +1612,27 @@ function cardMenuById(id, type, btnEl) {
 
 function menuItemsFor(id, type) {
   const items = [
-    { icon:'✏️', label:'Edit', action:`editItem('${id}','${type}')` },
+    { icon:'✏️', label:'Edit', action:`editItem(${jsArg(id)},'${type}')` },
   ];
   if(type==='project'){
     const p=projects.find(x=>x.id===id);
     if(p){
       items.push('---');
-      if(p.status==='Idea')        items.push({ icon:'📋', label:'Promote to Planned',  action:`moveProject('${id}','Planned')` });
-      if(p.status==='Planned')     items.push({ icon:'▶',  label:'Start Project',       action:`moveProject('${id}','In Progress')` });
-      if(p.status==='In Progress') items.push({ icon:'✅', label:'Mark Complete',        action:`moveProject('${id}','Completed')` });
-      if(p.status!=='Idea')        items.push({ icon:'💡', label:'Move to Ideas',        action:`moveProject('${id}','Idea')` });
+      if(p.status==='Idea')        items.push({ icon:'📋', label:'Promote to Planned',  action:`moveProject(${jsArg(id)},'Planned')` });
+      if(p.status==='Planned')     items.push({ icon:'▶',  label:'Start Project',       action:`moveProject(${jsArg(id)},'In Progress')` });
+      if(p.status==='In Progress') items.push({ icon:'✅', label:'Mark Complete',        action:`moveProject(${jsArg(id)},'Completed')` });
+      if(p.status!=='Idea')        items.push({ icon:'💡', label:'Move to Ideas',        action:`moveProject(${jsArg(id)},'Idea')` });
     }
   }
   if(type==='tool'){
     const t=tools.find(x=>x.id===id);
     if(t&&t.hasMaint){
       items.push('---');
-      items.push({ icon:'🔧', label:'Log Maintenance', action:`quickLogMaint('${id}')` });
+      items.push({ icon:'🔧', label:'Log Maintenance', action:`quickLogMaint(${jsArg(id)})` });
     }
   }
   items.push('---');
-  items.push({ icon:'🗑️', label:'Delete', action:`deleteItem('${id}','${type}')`, danger:true });
+  items.push({ icon:'🗑️', label:'Delete', action:`deleteItem(${jsArg(id)},'${type}')`, danger:true });
   return items;
 }
 
@@ -1655,12 +1682,13 @@ function rerenderFor(type) {
 async function moveToInventory(toolId) {
   const t = tools.find(x=>x.id===toolId); if(!t) return;
   if(!confirm(`Move "${t.name}" from Tools to Supplies?\n\nTool-specific fields (brand, model, serial, maintenance) will be dropped.`)) return;
-  const item = { id:genId(), ts:Date.now(), name:t.name, category:'Miscellaneous', location:t.location||'', notes:t.notes||'' };
+  const item = { id:genId(), ts:Date.now(), name:t.name, category:'Miscellaneous', location:t.location||'', notes:t.notes||'', driveLink:t.driveLink||'' };   // v2.2: keeps the photo
   inventory.push(item);
   tools = tools.filter(x=>x.id!==toolId);
   saveLocal();
-  await toSheet({action:'delete', sheet:'Tools', id:toolId});
-  await toSheet({action:'save',sheet:'Supplies',id:item.id,timestamp:new Date(item.ts).toISOString(),name:item.name,category:item.category,location:item.location,notes:item.notes});
+  // v2.2: save the new copy first, then delete the original (the outbox keeps this order)
+  toSheet({action:'save',sheet:'Supplies',id:item.id,timestamp:new Date(item.ts).toISOString(),name:item.name,category:item.category,location:item.location,notes:item.notes,driveLink:item.driveLink});
+  toSheet({action:'delete', sheet:'Tools', id:toolId});
   showStatus('📦 Moved to Supplies','ok'); renderToolList(); renderInvList();
 }
 
@@ -1668,12 +1696,13 @@ async function moveToInventory(toolId) {
 async function moveToTools(invId) {
   const i = inventory.find(x=>x.id===invId); if(!i) return;
   if(!confirm(`Move "${i.name}" from Supplies to Tools?\n\nYou can fill in tool-specific details by editing it afterward.`)) return;
-  const tool = { id:genId(), ts:Date.now(), name:i.name, cat:'Other', brand:'', model:'', serial:'', date:'', price:'', location:i.location||'', manual:'', condition:'Good', notes:i.notes||'', driveLink:'', hasMaint:false, maintLog:[] };
+  const tool = { id:genId(), ts:Date.now(), name:i.name, cat:'Other', brand:'', model:'', serial:'', date:'', price:'', location:i.location||'', manual:'', condition:'Good', notes:i.notes||'', driveLink:i.driveLink||'', hasMaint:false, maintLog:[] };   // v2.2: keeps the photo
   tools.push(tool);
   inventory = inventory.filter(x=>x.id!==invId);
   saveLocal();
-  await toSheet({action:'delete', sheet:'Supplies', id:invId});
-  await toSheet({action:'save',sheet:'Tools',id:tool.id,timestamp:new Date(tool.ts).toISOString(),category:tool.cat,name:tool.name,brand:'',model:'',serial:'',purchaseDate:'',price:'',location:tool.location,manual:'',condition:tool.condition,notes:tool.notes,driveLink:'',hasMaintLog:'No'});
+  // v2.2: save the new copy first, then delete the original (the outbox keeps this order)
+  toSheet({action:'save',sheet:'Tools',id:tool.id,timestamp:new Date(tool.ts).toISOString(),category:tool.cat,name:tool.name,brand:'',model:'',serial:'',purchaseDate:'',price:'',location:tool.location,manual:'',condition:tool.condition,notes:tool.notes,driveLink:tool.driveLink,hasMaintLog:'No'});
+  toSheet({action:'delete', sheet:'Supplies', id:invId});
   showStatus('🔧 Moved to Tools','ok'); renderToolList(); renderInvList();
 }
 
@@ -1730,7 +1759,7 @@ function editTool(id) {
     try{
       const p=JSON.parse(t.maintSchedule);
       $('t-sched-saved').style.display='block';
-      $('t-sched-text').innerHTML=(p.schedule_text||'').replace(/\n/g,'<br>');
+      $('t-sched-text').innerHTML=escBr(p.schedule_text||'');
       $('t-sched-interval').textContent='📅 Service check every '+p.interval_days+' days';
     }catch(e){ $('t-sched-saved').style.display='none'; }
   } else {
@@ -1790,7 +1819,7 @@ function editInvItem(id) {
   // Show existing photo with replace option
   const iphWrap=$('i-existing-photo-wrap');
   if(iphWrap){
-    if(item.driveLink){ $('i-existing-photo-prev').src=item.driveLink; iphWrap.style.display='block'; }
+    if(item.driveLink){ $('i-existing-photo-prev').src=item.driveLink; iphWrap.style.display='block'; $('i-upload-area-wrap').style.display='none'; }
     else { iphWrap.style.display='none'; }
   }
   const saveBtn=document.querySelector('#add-inv-form .btn-primary.btn-full');
@@ -1882,12 +1911,16 @@ function showPTab(s) {
     setTimeout(renderImportQueue, 50);
     return;
   }
+  updateProjViewBtn();   // v2.2
   if(s==='add') {
     setTimeout(()=>{
       if(!gv('p-edit-id')) {
         selToolIds = [];
         selTags = [];
         clearProjForm();
+        // v2.2: a new project starts in the list you're looking at (Ideas → Idea, etc.)
+        $('p-status').value = {ideas:'Idea',planned:'Planned',progress:'In Progress',completed:'Completed'}[activePTab] || 'Planned';
+        onStatusChg();
       }
       renderToolChips();
       rebuildCustomTags();
@@ -2013,7 +2046,7 @@ function renderToolChips() {
   c.innerHTML='';
   Object.entries(cats).forEach(([cat,ts])=>{
     const g=document.createElement('div'); g.style.cssText='margin-bottom:8px;width:100%;';
-    g.innerHTML=`<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:4px;">${cat}</div>`;
+    g.innerHTML=`<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;color:var(--muted);margin-bottom:4px;">${esc(cat)}</div>`;
     const row=document.createElement('div'); row.className='tag-row';
     ts.forEach(t=>{ const ch=document.createElement('span'); ch.className='tag-chip'+(selToolIds.includes(t.id)?' selected':''); ch.textContent=t.name; ch.onclick=()=>{ ch.classList.toggle('selected'); if(ch.classList.contains('selected')){ if(!selToolIds.includes(t.id)) selToolIds.push(t.id); } else selToolIds=selToolIds.filter(x=>x!==t.id); }; row.appendChild(ch); });
     g.appendChild(row); c.appendChild(g);
@@ -2142,44 +2175,11 @@ function renderAllPLists(){
     if(!el) return;
     el.style.display='block';
     if(!matched.length){
-      el.innerHTML='<div class="empty-state"><div class="ei">🔍</div><p>No projects match "'+q+'"</p></div>';
+      el.innerHTML='<div class="empty-state"><div class="ei">🔍</div><p>No projects match "'+esc(q)+'"</p></div>';
       return;
     }
-    // Render each matched project using renderPList-style card, but inline
-    const BC={Idea:'badge-idea',Planned:'badge-planned','In Progress':'badge-progress',Completed:'badge-completed'};
-    const TC={Lathe:'ptag-lathe',Epoxy:'ptag-epoxy','Laser Etching':'ptag-laser'};
-    const PRIORITY_BADGE_LOCAL={High:'🔴 High',Medium:'🟡 Medium',Low:'🟢 Low'};
-    el.innerHTML=matched.map(p=>{
-      const allLinks=p.driveLinks||[p.driveLink].filter(Boolean);
-      const tags=(p.tags||[]).map(t=>`<span class="proj-tag ${TC[t]||'ptag-custom'}">${t}</span>`).join('');
-      const priorityBadge=p.priority&&PRIORITY_BADGE_LOCAL[p.priority]?`<span class="badge badge-priority-${p.priority.toLowerCase()}" style="font-size:10px;">${PRIORITY_BADGE_LOCAL[p.priority]}</span>`:'';
-      const type=p.status==='Idea'?'ideas':p.status==='Planned'?'planned':p.status==='In Progress'?'progress':'completed';
-      const actionBtns=type==='ideas'
-        ?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();moveProject('${p.id}','Planned')">📋 Promote to Planned</button><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject('${p.id}')">✏️ Edit</button>`
-        :type==='planned'
-        ?`<button class="btn btn-green btn-sm" onclick="event.stopPropagation();moveProject('${p.id}','In Progress')">▶ Start Project</button><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject('${p.id}')">✏️ Edit</button>`
-        :type==='progress'
-        ?`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();moveProject('${p.id}','Completed')">✅ Mark Complete</button><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject('${p.id}')">✏️ Edit</button>`
-        :`<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject('${p.id}')">✏️ Edit</button>`;
-      return `<div class="proj-card" style="cursor:pointer;" onclick="editProject('${p.id}')">
-        <div class="proj-card-header"><div>
-          <div class="proj-card-name">${p.name}</div>
-          <div class="proj-card-meta">${p.wood?'🌳 '+p.wood:''}${p.dims?' · 📐 '+p.dims:''}${p.madeFor==='Other'&&p.recipient?'<br>🎁 For: '+p.recipient:''}</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-          ${priorityBadge}
-          <span class="badge ${BC[p.status]||''}">${p.status}</span>
-          ${menuBtn(p.id,'project')}
-        </div></div>
-        ${p.desc?`<div style="font-size:13px;color:var(--charcoal);margin-top:4px;">${p.desc}</div>`:''}
-        ${(type==='progress'&&p.nextSteps)?`<div style="font-size:12px;font-weight:600;color:var(--accent);margin-top:6px;padding:6px 10px;background:rgba(196,119,59,0.08);border-left:3px solid var(--accent);border-radius:4px;">▶ Next: ${p.nextSteps}</div>`:''}
-        ${tags?`<div class="proj-tags">${tags}</div>`:''}
-        ${allLinks.length?`<div style="margin-top:9px;"><div style="display:flex;flex-wrap:wrap;gap:6px;">${(()=>{ lbRegSet(p.id, allLinks); return allLinks.map(l=>`<img src="${l}" style="width:80px;height:80px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" onclick="event.stopPropagation();lbRegOpen('${p.id}','${l}')" onerror="this.style.display='none'">`).join(''); })()}</div></div>`:''}
-        ${p.lessons?`<div class="lessons-box"><div class="ll-label">💡 Lessons Learned</div>${p.lessons}</div>`:''}
-        <div class="proj-actions">${actionBtns}</div>
-        <div style="font-size:11px;color:var(--muted);margin-top:5px;">${fmtTs(p.ts)}</div>
-      </div>`;
-    }).join('');
+    // v2.2: search results use the same card as the lists (it was a separate, drifted copy)
+    el.innerHTML=matched.map(p=>projectCard(p, statusList(p.status))).join('');
   } else {
     // No search — hide search results div, render normal tab lists
     const el=$('psub-search'); if(el) el.style.display='none';
@@ -2212,60 +2212,67 @@ function renderPList(type){
     const PCOLORS={'High':'#dc3545','Medium':'#f0ad4e','Low':'#28a745'};
     cont.innerHTML='<div class="card" style="padding:8px 13px;">'+filtered.map(p=>`
       <div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border);">
-        <span style="width:8px;height:8px;border-radius:50%;background:${p.priority?PCOLORS[p.priority]:'#ddd'};flex-shrink:0;"></span>
+        <span style="width:8px;height:8px;border-radius:50%;background:${p.priority&&PCOLORS[p.priority]?PCOLORS[p.priority]:'#ddd'};flex-shrink:0;"></span>
         <div style="flex:1;min-width:0;">
-          <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.name}</div>
-          <div style="font-size:11px;color:var(--muted);">${p.wood?'🌳 '+p.wood+' · ':''}${p.status}</div>
-          ${(type==='progress'&&p.nextSteps)?`<div style="font-size:11px;color:var(--accent);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">▶ ${p.nextSteps}</div>`:''}
+          <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(p.name)}</div>
+          <div style="font-size:11px;color:var(--muted);">${p.wood?'🌳 '+esc(p.wood)+' · ':''}${esc(p.status)}</div>
+          ${(type==='progress'&&p.nextSteps)?`<div style="font-size:11px;color:var(--accent);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">▶ ${esc(p.nextSteps)}</div>`:''}
         </div>
-        ${p.priority?`<span style="font-size:10px;padding:2px 6px;border-radius:10px;background:#f5f0eb;color:var(--charcoal);flex-shrink:0;">${PRIORITY_BADGE[p.priority]}</span>`:''}
-        <button class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:11px;flex-shrink:0;" onclick="editProject('${p.id}')">✏️</button>
+        ${PRIORITY_BADGE[p.priority]?`<span style="font-size:10px;padding:2px 6px;border-radius:10px;background:#f5f0eb;color:var(--charcoal);flex-shrink:0;">${PRIORITY_BADGE[p.priority]}</span>`:''}
+        <button class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:11px;flex-shrink:0;" onclick="editProject(${jsArg(p.id)})">✏️</button>
       </div>`).join('')+'</div>';
     return;
   }
+  cont.innerHTML = filtered.map(p=>projectCard(p, type)).join('');
+}
+
+// v2.2: ONE project card, used by the lists and by search results. All text is escaped.
+function projectCard(p, type){
   const BC={Idea:'badge-idea',Planned:'badge-planned','In Progress':'badge-progress',Completed:'badge-completed'};
   const TC={Lathe:'ptag-lathe',Epoxy:'ptag-epoxy','Laser Etching':'ptag-laser'};
-  cont.innerHTML = filtered.map(p=>{
-    const allLinks = p.driveLinks||[p.driveLink].filter(Boolean);
-    const tags=(p.tags||[]).map(t=>`<span class="proj-tag ${TC[t]||'ptag-custom'}">${t}</span>`).join('');
-    const priorityBadge = p.priority && PRIORITY_BADGE[p.priority]
-      ? `<span class="badge badge-priority-${p.priority.toLowerCase()}" style="font-size:10px;">${PRIORITY_BADGE[p.priority]}</span>` : '';
-    const actionBtns = type==='ideas'
-      ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();moveProject('${p.id}','Planned')">📋 Promote to Planned</button><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject('${p.id}')">✏️ Edit</button>`
-      : type==='planned'
-      ? `<button class="btn btn-green btn-sm" onclick="event.stopPropagation();moveProject('${p.id}','In Progress')">▶ Start Project</button><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject('${p.id}')">✏️ Edit</button>`
-      : type==='progress'
-      ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();moveProject('${p.id}','Completed')">✅ Mark Complete</button><button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject('${p.id}')">✏️ Edit</button>`
-      : `<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject('${p.id}')">✏️ Edit</button>`;
-    return `<div class="proj-card" style="cursor:pointer;" onclick="editProject('${p.id}')">
-      <div class="proj-card-header"><div>
-        <div class="proj-card-name">${p.name}</div>
-        <div class="proj-card-meta">${p.wood?'🌳 '+p.wood:''}${p.dims?' · 📐 '+p.dims:''}${p.madeFor==='Other'&&p.recipient?'<br>🎁 For: '+p.recipient:''}</div>
-      </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-        ${priorityBadge}
-        <span class="badge ${BC[p.status]||''}">${p.status}</span>
-        ${menuBtn(p.id,'project')}
-      </div></div>
-      ${p.desc?`<div style="font-size:13px;color:var(--charcoal);margin-top:4px;">${p.desc}</div>`:''}
-      ${(type==='progress'&&p.nextSteps)?`<div style="font-size:12px;font-weight:600;color:var(--accent);margin-top:6px;padding:6px 10px;background:rgba(196,119,59,0.08);border-left:3px solid var(--accent);border-radius:4px;">▶ Next: ${p.nextSteps}</div>`:''}
-      ${p.sourceUrl?`<a href="${p.sourceUrl}" target="_blank" style="font-size:12px;color:var(--accent);display:inline-block;margin-top:4px;">🔗 Source ↗</a>`:''}
-      ${tags?`<div class="proj-tags">${tags}</div>`:''}
-      ${(()=>{
-        if(!allLinks.length) return '';
-        lbRegSet(p.id, allLinks);
-        const thumbs = allLinks.map(l =>
-          `<img src="${l}" style="width:80px;height:80px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" onclick="event.stopPropagation();lbRegOpen('${p.id}','${l}')" onerror="this.style.display='none'">`
-        ).join('');
-        return `<div style="margin-top:9px;"><div style="display:flex;flex-wrap:wrap;gap:6px;">${thumbs}</div></div>`;
-      })()}
-      ${p.lessons?`<div class="lessons-box"><div class="ll-label">💡 Lessons Learned</div>${p.lessons}</div>`:''}
-      ${p.notes?`<div style="font-size:12px;color:var(--muted);margin-top:5px;">${p.notes}</div>`:''}
-      ${(()=>{ const linked=resources.filter(r=>r.projectId===p.id); return linked.length?`<div style="margin-top:8px;"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:4px;">📚 Resources</div><div style="display:flex;flex-wrap:wrap;gap:5px;">${linked.map(r=>`<a href="${r.url||'#'}" target="${r.url?'_blank':'_self'}" style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600;background:#F0E8FF;color:#6B3FA0;text-decoration:none;">${RES_ICONS[r.type]||'📌'} ${r.title}</a>`).join('')}</div></div>`:''; })()}
-      <div class="proj-actions">${actionBtns}</div>
-      <div style="font-size:11px;color:var(--muted);margin-top:5px;">${fmtTs(p.ts)}</div>
-    </div>`;
-  }).join('');
+  const id=jsArg(p.id);
+  const allLinks=(p.driveLinks||[p.driveLink]).map(safeUrl).filter(Boolean);
+  const tags=(p.tags||[]).map(t=>`<span class="proj-tag ${TC[t]||'ptag-custom'}">${esc(t)}</span>`).join('');
+  const priorityBadge=PRIORITY_BADGE[p.priority]
+    ? `<span class="badge badge-priority-${esc(p.priority.toLowerCase())}" style="font-size:10px;">${PRIORITY_BADGE[p.priority]}</span>` : '';
+  const editBtn=`<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editProject(${id})">✏️ Edit</button>`;
+  const actionBtns = type==='ideas'
+    ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();moveProject(${id},'Planned')">📋 Promote to Planned</button>${editBtn}`
+    : type==='planned'
+    ? `<button class="btn btn-green btn-sm" onclick="event.stopPropagation();moveProject(${id},'In Progress')">▶ Start Project</button>${editBtn}`
+    : type==='progress'
+    ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();moveProject(${id},'Completed')">✅ Mark Complete</button>${editBtn}`
+    : editBtn;
+  const src=safeUrl(p.sourceUrl);
+  let photos='';
+  if(allLinks.length){
+    lbRegSet(p.id, allLinks);
+    photos=`<div style="margin-top:9px;"><div style="display:flex;flex-wrap:wrap;gap:6px;">${allLinks.map(l=>
+      `<img src="${esc(l)}" style="width:80px;height:80px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" onclick="event.stopPropagation();lbRegOpen(${id},${jsArg(l)})" onerror="this.style.display='none'">`).join('')}</div></div>`;
+  }
+  const linked=resources.filter(r=>r.projectId===p.id);
+  const resChips=linked.length?`<div style="margin-top:8px;"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:4px;">📚 Resources</div><div style="display:flex;flex-wrap:wrap;gap:5px;">${linked.map(r=>{ const u=safeUrl(r.url); return `<a href="${u?esc(u):'#'}" target="${u?'_blank':'_self'}" rel="noopener" onclick="event.stopPropagation();" style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600;background:#F0E8FF;color:#6B3FA0;text-decoration:none;">${RES_ICONS[r.type]||'📌'} ${esc(r.title)}</a>`; }).join('')}</div></div>`:'';
+  return `<div class="proj-card" style="cursor:pointer;" onclick="editProject(${id})">
+    <div class="proj-card-header"><div>
+      <div class="proj-card-name">${esc(p.name)}</div>
+      <div class="proj-card-meta">${p.wood?'🌳 '+esc(p.wood):''}${p.dims?' · 📐 '+esc(p.dims):''}${p.madeFor==='Other'&&p.recipient?'<br>🎁 For: '+esc(p.recipient):''}</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+      ${priorityBadge}
+      <span class="badge ${BC[p.status]||''}">${esc(p.status)}</span>
+      ${menuBtn(p.id,'project')}
+    </div></div>
+    ${p.desc?`<div style="font-size:13px;color:var(--charcoal);margin-top:4px;">${escBr(p.desc)}</div>`:''}
+    ${(type==='progress'&&p.nextSteps)?`<div style="font-size:12px;font-weight:600;color:var(--accent);margin-top:6px;padding:6px 10px;background:rgba(196,119,59,0.08);border-left:3px solid var(--accent);border-radius:4px;">▶ Next: ${escBr(p.nextSteps)}</div>`:''}
+    ${src?`<a href="${esc(src)}" target="_blank" rel="noopener" onclick="event.stopPropagation();" style="font-size:12px;color:var(--accent);display:inline-block;margin-top:4px;">🔗 Source ↗</a>`:''}
+    ${tags?`<div class="proj-tags">${tags}</div>`:''}
+    ${photos}
+    ${p.lessons?`<div class="lessons-box"><div class="ll-label">💡 Lessons Learned</div>${escBr(p.lessons)}</div>`:''}
+    ${p.notes?`<div style="font-size:12px;color:var(--muted);margin-top:5px;">${escBr(p.notes)}</div>`:''}
+    ${resChips}
+    <div class="proj-actions">${actionBtns}</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:5px;">${fmtTs(p.ts)}</div>
+  </div>`;
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -2319,8 +2326,8 @@ function editProject(id){
   if(dlc){
     const links = p.driveLinks||[p.driveLink].filter(Boolean);
     dlc.innerHTML = (links.length ? links : ['']).map((l,i)=> {
-      const thumb = l && l.startsWith('http') ? `<img src="${l}" onerror="this.style.opacity='0.3';this.title='Broken image'" onload="this.style.opacity='1';this.title='Image OK'" style="width:36px;height:36px;object-fit:cover;border-radius:4px;border:2px solid var(--border);flex-shrink:0;">` : `<span style="width:36px;height:36px;border-radius:4px;border:2px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;">🖼</span>`;
-      return `<div class="drive-link-row-wrap" style="margin-bottom:6px;display:flex;gap:6px;align-items:center;">${thumb}<input type="url" class="p-drive-link-input" placeholder="https://..." oninput="refreshDrivePreviews()" value="${l}" style="flex:1;"><button onclick="this.closest('.drive-link-row-wrap').remove();refreshDrivePreviews();" style="background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0 4px;flex-shrink:0;" title="Remove this URL">✕</button></div>`;
+      const thumb = safeUrl(l) ? `<img src="${esc(l)}" onerror="this.style.opacity='0.3';this.title='Broken image'" onload="this.style.opacity='1';this.title='Image OK'" style="width:36px;height:36px;object-fit:cover;border-radius:4px;border:2px solid var(--border);flex-shrink:0;">` : `<span style="width:36px;height:36px;border-radius:4px;border:2px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;">🖼</span>`;
+      return `<div class="drive-link-row-wrap" style="margin-bottom:6px;display:flex;gap:6px;align-items:center;">${thumb}<input type="url" class="p-drive-link-input" placeholder="https://..." oninput="refreshDrivePreviews()" value="${esc(l)}" style="flex:1;"><button onclick="this.closest('.drive-link-row-wrap').remove();refreshDrivePreviews();" style="background:none;border:none;color:var(--muted);font-size:18px;cursor:pointer;padding:0 4px;flex-shrink:0;" title="Remove this URL">✕</button></div>`;
     }).join('');
     refreshDrivePreviews();
   }
@@ -2359,7 +2366,7 @@ async function saveProject(){
           const wrap = document.createElement('div');
           wrap.className = 'drive-link-row-wrap';
           wrap.style.marginBottom = '6px';
-          wrap.innerHTML = `<input type="url" class="p-drive-link-input" value="${url}" style="flex:1;" oninput="refreshDrivePreviews()">`;
+          wrap.innerHTML = `<input type="url" class="p-drive-link-input" value="${esc(url)}" style="flex:1;" oninput="refreshDrivePreviews()">`;
           container.appendChild(wrap);
         }
       });
@@ -2469,10 +2476,10 @@ function refreshDrivePreviews() {
   const previewContainer = $('p-drive-previews');
   if (!previewContainer) return;
   const links = getProjDriveLinks();
-  const srcs = links.map(link => { if(!link) return null; const d=driveThumb(link); return d||(link.startsWith('http')?link:null); }).filter(Boolean);
+  const srcs = links.map(link => { if(!link) return null; const d=driveThumb(link); return d||safeUrl(link)||null; }).filter(Boolean);
   lbRegSet('__edit__', srcs);
   previewContainer.innerHTML = srcs.map(src =>
-    `<img src="${src}" style="width:80px;height:80px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" onclick="lbRegOpen('__edit__','${src}')" onerror="this.style.display='none'">`
+    `<img src="${esc(src)}" style="width:80px;height:80px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" onclick="lbRegOpen('__edit__',${jsArg(src)})" onerror="this.style.display='none'">`
   ).join('');
 }
 
@@ -2541,13 +2548,13 @@ async function scanToolPhoto(ev){
       body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:500,
         messages:[{role:"user",content:[
           {type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},
-          {type:"text",text:'Identify this woodworking tool, jig, or its label sticker. Return ONLY a JSON object (no markdown, no explanation):\n{"name":"","brand":"","model":"","serial":"","category":"","notes":""}\nCategory must be one of: Power Tools, Hand Tools, Jigs, Measuring & Layout, Finishing, Clamps & Workholding, Safety, Other\nIf this appears to be a jig (shop-made fixture), set category to "Jigs" and describe what it does and how it is used in the "notes" field.\nIf you cannot read a field clearly, leave it as empty string.'}
+          {type:"text",text:'Identify this woodworking tool, jig, or its label sticker. Return ONLY a JSON object (no markdown, no explanation):\n{"name":"","brand":"","model":"","serial":"","category":"","notes":""}\nCategory must be one of: '+TOOL_CATS.join(', ')+'\nIf this appears to be a jig (shop-made fixture), set category to "Jigs" and describe what it does and how it is used in the "notes" field.\nIf you cannot read a field clearly, leave it as empty string.'}
         ]}]
       })
     });
 
     const d = await res.json();
-    if(d.error){ stat.innerHTML='⚠️ API error: '+d.error.message; ev.target.value=''; return; }
+    if(d.error){ stat.textContent='⚠️ API error: '+(d.error.message||d.error); ev.target.value=''; return; }
 
     const rawText = d.content?.[0]?.text || '{}';
     let p = {};
@@ -2559,7 +2566,7 @@ async function scanToolPhoto(ev){
     if(p.brand)    { $('t-brand').value    = p.brand;    filled++; }
     if(p.model)    { $('t-model').value    = p.model;    filled++; }
     if(p.serial)   { $('t-serial').value   = p.serial;   filled++; }
-    if(p.category) { $('t-category').value = p.category; filled++; }
+    if(p.category) { $('t-category').value = okCat(p.category); filled++; }   // v2.2: unknown → Other (was: blank)
     if(p.notes)    { $('t-notes').value    = p.notes;    filled++; }
 
     if(filled > 0) {
@@ -2579,7 +2586,7 @@ async function scanToolPhoto(ev){
       stat.innerHTML='⚠️ AI could not identify this tool from the photo. Try a closer shot of the label, then fill in manually.';
     }
   } catch(e){
-    stat.innerHTML='⚠️ Error: '+e.message+'. Try again or fill in manually.';
+    stat.textContent='⚠️ Error: '+e.message+'. Try again or fill in manually.';
   }
   ev.target.value='';
 }
@@ -2612,10 +2619,11 @@ schedule_text should be concise bullet points using \\n between items. Be specif
     // Display preview with Use This Schedule button
     const html=`<div class="maint-tip-box">
       <div class="tip-hdr" style="margin-bottom:7px;">🤖 Suggested Schedule</div>
-      <div style="font-size:12px;line-height:1.7;">${parsed.schedule_text.replace(/\n/g,'<br>')}</div>
-      <div style="margin-top:8px;font-size:12px;font-weight:600;color:var(--accent);">📅 Recommended service check every <strong>${parsed.interval_days} days</strong></div>
-      <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="useSchedResult(${JSON.stringify(parsed).replace(/"/g,'&quot;')})">✅ Use This Schedule</button>
+      <div style="font-size:12px;line-height:1.7;">${escBr(parsed.schedule_text)}</div>
+      <div style="margin-top:8px;font-size:12px;font-weight:600;color:var(--accent);">📅 Recommended service check every <strong>${esc(parseInt(parsed.interval_days,10)||0)} days</strong></div>
+      <button class="btn btn-primary btn-sm" style="margin-top:10px;" onclick="useSchedResult(window._schedSuggestion)">✅ Use This Schedule</button>
     </div>`;
+    window._schedSuggestion = { interval_days: parseInt(parsed.interval_days,10)||0, schedule_text: String(parsed.schedule_text) };   // v2.2: kept in memory, not in the button
     $('maint-tip-result').innerHTML=html;
   } catch(e){
     $('maint-tip-result').innerHTML='<div style="color:var(--red);font-size:13px;">⚠️ Could not get schedule. Try again.</div>';
@@ -2627,7 +2635,7 @@ function useSchedResult(parsed){
   $('t-sched-json').value=JSON.stringify(parsed);
   $('maint-tip-result').innerHTML='<div style="font-size:12px;color:var(--green);font-weight:600;margin-bottom:6px;">✅ Schedule locked in — save the tool to store it.</div>';
   $('t-sched-saved').style.display='block';
-  $('t-sched-text').innerHTML=parsed.schedule_text.replace(/\n/g,'<br>');
+  $('t-sched-text').innerHTML=escBr(parsed.schedule_text);
   $('t-sched-interval').textContent='📅 Service check every '+parsed.interval_days+' days';
 }
 
@@ -2720,7 +2728,7 @@ function populateLocFilter(){
   const locs=isInv
     ? [...new Set(inventory.map(i=>(i.location||'').trim()).filter(Boolean))].sort()
     : [...new Set(tools.map(t=>(t.location||'').trim()).filter(Boolean))].sort();
-  sel.innerHTML='<option value="">📍 All Locations</option>'+locs.map(l=>`<option value="${l}"${l===current?' selected':''}>${l}</option>`).join('');
+  sel.innerHTML='<option value="">📍 All Locations</option>'+locs.map(l=>`<option value="${esc(l)}"${l===current?' selected':''}>${esc(l)}</option>`).join('');
 }
 function onLocFilterChange(){
   const isInv=document.getElementById('stab-inventory')?.classList.contains('active');
@@ -2745,7 +2753,7 @@ function renderToolList(){
     const empty=tools.length===0?'<div class="empty-state"><div class="ei">🔧</div><p>No tools yet.<br>Tap ➕ Add New → Add Tool</p></div>':
       missingOnly?'<div class="empty-state"><div class="ei">📍</div><p>All tools have a location — great!</p></div>':
       maintOnly?'<div class="empty-state"><div class="ei">🔧</div><p>No tools due for service — great!</p></div>':
-      locFilter?`<div class="empty-state"><div class="ei">📍</div><p>No tools at ${locFilter}.</p></div>`:
+      locFilter?`<div class="empty-state"><div class="ei">📍</div><p>No tools at ${esc(locFilter)}.</p></div>`:
       '<div class="empty-state"><div class="ei">🔍</div><p>No tools match your search.</p></div>';
     cont.innerHTML=empty; cntEl.textContent=''; return;
   }
@@ -2763,25 +2771,26 @@ function renderToolList(){
       return `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border);">
         <span style="font-size:16px;flex-shrink:0;">${CI[t.cat]||'🔧'}</span>
         <div style="flex:1;min-width:0;">
-          <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${t.name}</div>
-          <div style="font-size:11px;color:var(--muted);display:flex;gap:4px;align-items:center;flex-wrap:wrap;">${t.brand?t.brand+' · ':''}${t.location||''}${locPill}${duePill}</div>
+          <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(t.name)}</div>
+          <div style="font-size:11px;color:var(--muted);display:flex;gap:4px;align-items:center;flex-wrap:wrap;">${t.brand?esc(t.brand)+' · ':''}${esc(t.location||'')}${locPill}${duePill}</div>
         </div>
-        <span class="badge ${CB[t.condition]||''}" style="flex-shrink:0;font-size:10px;">${t.condition}</span>
-        <button class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:11px;flex-shrink:0;" onclick="editTool('${t.id}')">✏️</button>
+        <span class="badge ${CB[t.condition]||''}" style="flex-shrink:0;font-size:10px;">${esc(t.condition)}</span>
+        <button class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:11px;flex-shrink:0;" onclick="editTool(${jsArg(t.id)})">✏️</button>
       </div>`;
     }).join('')+'</div>';
     return;
   }
   cont.innerHTML=Object.entries(cats).map(([cat,ts])=>`
     <div class="card" style="padding:13px;">
-      <div class="card-title" style="margin-bottom:9px;font-size:14px;">${CI[cat]||'🔧'} ${cat}</div>
+      <div class="card-title" style="margin-bottom:9px;font-size:14px;">${CI[cat]||'🔧'} ${esc(cat)}</div>
       ${ts.map(t=>{
-        const thumb=t.driveLink&&!t.driveLink.includes('drive.google.com')?t.driveLink:null;
+        const thumb=safeUrl(t.driveLink)&&!t.driveLink.includes('drive.google.com')?t.driveLink:null;
+        const tid=jsArg(t.id);
         const ds=maintDueStatus(t);
         const noLoc=!(t.location||'').trim();
         const dueBadge=ds==='due'?`<span style="background:#FDE8E8;border:1px solid #F5B7B1;border-radius:10px;padding:2px 8px;font-size:10px;font-weight:700;color:#922B21;">🔧 Service Due</span>`:
                         ds==='soon'?`<span style="background:#FFF3CD;border:1px solid #FFD966;border-radius:10px;padding:2px 8px;font-size:10px;font-weight:700;color:#7A5700;">🔧 Due Soon</span>`:'';
-        const locBadge=noLoc?`<span style="background:#FFF3CD;border:1px solid #FFD966;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700;color:#7A5700;cursor:pointer;" onclick="event.stopPropagation();editTool('${t.id}')">📍? No location</span>`:'';
+        const locBadge=noLoc?`<span style="background:#FFF3CD;border:1px solid #FFD966;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700;color:#7A5700;cursor:pointer;" onclick="event.stopPropagation();editTool(${tid})">📍? No location</span>`:'';
         const lastServiced=(()=>{
           if(!t.maintSchedule||!t.maintIntervalDays) return '';
           const log=t.maintLog||[];
@@ -2796,21 +2805,21 @@ function renderToolList(){
           <div class="item-icon">${CI[t.cat]||'🔧'}</div>
           <div class="item-info">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
-              <div class="item-name">${t.name}</div>
+              <div class="item-name">${esc(t.name)}</div>
               <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
-                <button class="btn btn-secondary btn-sm" style="padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();editTool('${t.id}')">✏️ Edit</button>
-                <button class="btn btn-secondary btn-sm" style="padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();moveToInventory('${t.id}')">📦 → Supplies</button>
-                <button class="btn btn-sm" style="padding:3px 9px;font-size:11px;background:#f8d7da;color:#842029;border:1px solid #f5c2c7;" onclick="event.stopPropagation();deleteItem('${t.id}','tool')">🗑️</button>
+                <button class="btn btn-secondary btn-sm" style="padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();editTool(${tid})">✏️ Edit</button>
+                <button class="btn btn-secondary btn-sm" style="padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();moveToInventory(${tid})">📦 → Supplies</button>
+                <button class="btn btn-sm" style="padding:3px 9px;font-size:11px;background:#f8d7da;color:#842029;border:1px solid #f5c2c7;" onclick="event.stopPropagation();deleteItem(${tid},'tool')">🗑️</button>
               </div>
             </div>
-            <div class="item-meta">${t.brand?t.brand+' · ':''}${t.model||''}${t.location?' · 📍 '+t.location:''}${locBadge}</div>
+            <div class="item-meta">${t.brand?esc(t.brand)+' · ':''}${esc(t.model||'')}${t.location?' · 📍 '+esc(t.location):''}${locBadge}</div>
             <div style="margin-top:4px;display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
-              <span class="badge ${CB[t.condition]||''}">${t.condition}</span>
+              <span class="badge ${CB[t.condition]||''}">${esc(t.condition)}</span>
               ${t.hasMaint?'<span style="font-size:11px;color:var(--accent);">📋 Maint</span>':''}
               ${dueBadge}
               ${lastServiced}
-              ${ds==='due'?`<button class="btn btn-sm" style="padding:2px 9px;font-size:11px;background:#FDE8E8;color:#922B21;border:1px solid #F5B7B1;font-weight:700;" onclick="event.stopPropagation();markMaintDone('${t.id}')">✅ Mark Done</button>`:''}
-              ${ds==='soon'?`<button class="btn btn-sm" style="padding:2px 9px;font-size:11px;background:#FFF3CD;color:#7A5700;border:1px solid #FFD966;font-weight:700;" onclick="event.stopPropagation();markMaintDone('${t.id}')">✅ Mark Done</button>`:''}
+              ${ds==='due'?`<button class="btn btn-sm" style="padding:2px 9px;font-size:11px;background:#FDE8E8;color:#922B21;border:1px solid #F5B7B1;font-weight:700;" onclick="event.stopPropagation();markMaintDone(${tid})">✅ Mark Done</button>`:''}
+              ${ds==='soon'?`<button class="btn btn-sm" style="padding:2px 9px;font-size:11px;background:#FFF3CD;color:#7A5700;border:1px solid #FFD966;font-weight:700;" onclick="event.stopPropagation();markMaintDone(${tid})">✅ Mark Done</button>`:''}
             </div>
             ${(ds==='due'||ds==='soon')&&t.maintSchedule?(()=>{
               try {
@@ -2820,15 +2829,15 @@ function renderToolList(){
                 const textColor=ds==='due'?'#922B21':'#7A5700';
                 return `<div style="margin-top:8px;padding:10px 12px;background:${bgColor};border:1px solid ${borderColor};border-radius:8px;">
                   <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:${textColor};margin-bottom:6px;">📋 What to do:</div>
-                  <div style="font-size:12px;color:var(--charcoal);line-height:1.7;">${(sched.schedule_text||'').replace(/\n/g,'<br>').replace(/^• /gm,'• ')}</div>
+                  <div style="font-size:12px;color:var(--charcoal);line-height:1.7;">${escBr(sched.schedule_text||'')}</div>
                 </div>`;
               } catch(e){ return ''; }
             })():''}
-            ${thumb?`<img src="${thumb}" style="width:100%;max-height:100px;object-fit:cover;border-radius:7px;margin-top:7px;border:1px solid var(--border);cursor:pointer;" onclick="event.stopPropagation();openLightbox('${thumb}')" onerror="this.style.display='none'">`:''
+            ${thumb?`<img src="${esc(thumb)}" style="width:100%;max-height:100px;object-fit:cover;border-radius:7px;margin-top:7px;border:1px solid var(--border);cursor:pointer;" onclick="event.stopPropagation();openLightbox(${jsArg(thumb)})" onerror="this.style.display='none'">`:''
 }
-            ${t.hasMaint?`<div style="margin-top:6px;"><div class="coll-hdr" onclick="togMaint('m-${t.id}',this)"><span style="font-size:12px;font-weight:600;color:var(--charcoal);">Maintenance Log (${(t.maintLog||[]).length})</span><span class="chevron">▼</span></div><div id="m-${t.id}" style="display:none;">${(t.maintLog||[]).map(m=>`<div class="maint-entry"><div class="mdate">${m.date}</div>${m.note}</div>`).join('')}<button class="btn btn-secondary btn-sm" style="margin-top:5px;" onclick="addMaintEntry('${t.id}')">+ Add Entry</button></div></div>`:''}
-            ${t.manual?`<a href="${t.manual}" target="_blank" style="font-size:11px;color:var(--accent);margin-top:4px;display:inline-block;">📄 Manual</a>`:''}
-            ${(()=>{ const linked=resources.filter(r=>r.toolId===t.id); return linked.length?`<div style="margin-top:7px;"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:4px;">📚 Resources</div><div style="display:flex;flex-wrap:wrap;gap:5px;">${linked.map(r=>`<a href="${r.url||'#'}" target="${r.url?'_blank':'_self'}" style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600;background:#E8F5E3;color:#3A6B2A;text-decoration:none;">${RES_ICONS[r.type]||'📌'} ${r.title}</a>`).join('')}</div></div>`:''; })()}
+            ${t.hasMaint?`<div style="margin-top:6px;"><div class="coll-hdr" onclick="togMaint(${jsArg('m-'+t.id)},this)"><span style="font-size:12px;font-weight:600;color:var(--charcoal);">Maintenance Log (${(t.maintLog||[]).length})</span><span class="chevron">▼</span></div><div id="${esc('m-'+t.id)}" style="display:none;">${(t.maintLog||[]).map(m=>`<div class="maint-entry"><div class="mdate">${esc(m.date)}</div>${escBr(m.note)}</div>`).join('')}<button class="btn btn-secondary btn-sm" style="margin-top:5px;" onclick="addMaintEntry(${tid})">+ Add Entry</button></div></div>`:''}
+            ${safeUrl(t.manual)?`<a href="${esc(safeUrl(t.manual))}" target="_blank" rel="noopener" style="font-size:11px;color:var(--accent);margin-top:4px;display:inline-block;">📄 Manual</a>`:''}
+            ${(()=>{ const linked=resources.filter(r=>r.toolId===t.id); return linked.length?`<div style="margin-top:7px;"><div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--muted);margin-bottom:4px;">📚 Resources</div><div style="display:flex;flex-wrap:wrap;gap:5px;">${linked.map(r=>{ const u=safeUrl(r.url); return `<a href="${u?esc(u):'#'}" target="${u?'_blank':'_self'}" rel="noopener" style="display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:20px;font-size:11px;font-weight:600;background:#E8F5E3;color:#3A6B2A;text-decoration:none;">${RES_ICONS[r.type]||'📌'} ${esc(r.title)}</a>`; }).join('')}</div></div>`:''; })()}
           </div>
         </div>`;
       }).join('')}
@@ -2864,7 +2873,8 @@ function addMaintEntry(toolId){
 // ════════════════════════════════════════════════════════════════
 // ── INVENTORY AI SCAN ─────────────────────────────────────────────
 const INV_CATS = ['Fasteners','Hanging Hardware','Sandpaper & Abrasives','Finishing Supplies','Wood & Sheet Goods','Miscellaneous'];
-const INV_LOCS = ['Garage','Main Shop Bench','Back Shop Bench','Tall Cabinet','Third Shop Bench – Top','Third Shop Bench – Drawer','Craftsman Shop Bench – Top','Craftsman Shop Bench – Drawer','Tool Wall','Wood Wall','Back Bench Wall','Lathe Wall','Upper Shelf'];
+// v2.2: same spelling as the Location dropdown ("-", not "–"), so the AI's pick can be selected
+const INV_LOCS = ['Garage','Main Shop Bench','Back Shop Bench','Tall Cabinet','Third Shop Bench - Top','Third Shop Bench - Drawer','Craftsman Shop Bench - Top','Craftsman Shop Bench - Drawer','Tool Wall','Wood Wall','Back Bench Wall','Lathe Wall','Upper Shelf'];
 
 function fillInvFields(p) {
   let filled = 0;
@@ -2875,7 +2885,8 @@ function fillInvFields(p) {
     if (match) { $('i-category').value = match; filled++; }
   }
   if (p.location) {
-    const match = INV_LOCS.find(l => l.toLowerCase().includes(p.location.toLowerCase()) || p.location.toLowerCase().includes(l.toLowerCase()));
+    const norm = s => String(s).toLowerCase().replace(/[–—]/g,'-');   // v2.2: either dash matches
+    const match = INV_LOCS.find(l => norm(l).includes(norm(p.location)) || norm(p.location).includes(norm(l)));
     if (match) { $('i-location').value = match; onLocChg('i'); filled++; }
   }
   return filled;
@@ -2916,7 +2927,7 @@ async function scanInvPhoto(ev) {
       stat.innerHTML = '⚠️ Could not identify item. Try a clearer photo or fill in manually.';
     }
   } catch(e) {
-    stat.innerHTML = '⚠️ Error: ' + e.message;
+    stat.textContent = '⚠️ Error: ' + e.message;
   }
   ev.target.value = '';
 }
@@ -2956,7 +2967,7 @@ async function scanInvUrl() {
       stat.innerHTML = '⚠️ Could not read product info. Try filling in manually.';
     }
   } catch(e) {
-    stat.innerHTML = '⚠️ Error: ' + e.message;
+    stat.textContent = '⚠️ Error: ' + e.message;
   }
 }
 
@@ -2985,14 +2996,25 @@ function clearInvForm(){
   if(t3) t3.style.display='none'; if(tc) tc.style.display='none';
   const stat=$('i-scan-status'); if(stat) stat.innerHTML='';
   window._pendingInvPhotoFile=null; window._saveInvPhotoOnCreate=false;
+  $('i-photo-wrap').style.display='none'; $('i-photo-prev').src=''; $('i-upload-area-wrap').style.display='block';   // v2.2
   const saveBtn=document.querySelector('#add-inv-form .btn-primary.btn-full');
   if(saveBtn){ saveBtn.textContent='💾 Save Item'; saveBtn.onclick=saveInvItem; }
   applyLocLock(); // re-apply location lock for next item
 }
+
+// v2.2: plain photo for a supply (no AI). Saved when you tap Save / Update.
+async function onInvPhoto(ev){
+  const f=ev.target.files[0]; if(!f) return;
+  window._pendingInvPhotoFile=f; window._saveInvPhotoOnCreate=true;
+  $('i-photo-prev').src=await f2url(f); $('i-photo-wrap').style.display='block';
+  $('i-upload-area-wrap').style.display='none';
+  const ew=$('i-existing-photo-wrap'); if(ew) ew.style.display='none';
+  ev.target.value='';
+}
 function renderInvCatTabs(){
   const cats=['All',...[...new Set(inventory.map(i=>i.category||'Miscellaneous'))].sort()];
   const el=$('inv-cat-tabs'); if(!el) return;
-  el.innerHTML=cats.map(c=>`<button class="sub-tab${c===activeInvCat?' active':''}" onclick="setInvCat('${c}')">${c}</button>`).join('');
+  el.innerHTML=cats.map(c=>`<button class="sub-tab${c===activeInvCat?' active':''}" onclick="setInvCat(${jsArg(c)})">${esc(c)}</button>`).join('');
 }
 function setInvCat(cat){
   activeInvCat=cat;
@@ -3022,10 +3044,10 @@ function renderInvList(){
       return `<div style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--border);">
         <span style="font-size:16px;flex-shrink:0;">${catIconI[i.category]||'📦'}</span>
         <div style="flex:1;min-width:0;">
-          <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${i.name}</div>
-          <div style="font-size:11px;color:var(--muted);display:flex;gap:4px;align-items:center;">${i.location||i.category}${locPill}</div>
+          <div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(i.name)}</div>
+          <div style="font-size:11px;color:var(--muted);display:flex;gap:4px;align-items:center;">${esc(i.location||i.category)}${locPill}</div>
         </div>
-        <button class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:11px;flex-shrink:0;" onclick="editInvItem('${i.id}')">✏️</button>
+        <button class="btn btn-secondary btn-sm" style="padding:2px 7px;font-size:11px;flex-shrink:0;" onclick="editInvItem(${jsArg(i.id)})">✏️</button>
       </div>`;
     }).join('')+'</div>';
     return;
@@ -3042,23 +3064,24 @@ function renderInvList(){
   const cats={}; list.forEach(i=>{ if(!cats[i.category]) cats[i.category]=[]; cats[i.category].push(i); });
   cont.innerHTML=Object.entries(cats).map(([cat,items])=>`
     <div class="card" style="padding:13px;">
-      <div class="card-title" style="margin-bottom:9px;font-size:14px;">${catIcon[cat]||'📦'} ${cat}</div>
+      <div class="card-title" style="margin-bottom:9px;font-size:14px;">${catIcon[cat]||'📦'} ${esc(cat)}</div>
       ${items.map(i=>{
+        const iid=jsArg(i.id), photo=safeUrl(i.driveLink);
         const noLoc=!(i.location||'').trim();
-        const locBadge=noLoc?`<span style="display:inline-flex;align-items:center;gap:2px;background:#FFF3CD;border:1px solid #FFD966;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700;color:#7A5700;cursor:pointer;" onclick="event.stopPropagation();editInvItem('${i.id}')">📍? No location</span>`:'';
+        const locBadge=noLoc?`<span style="display:inline-flex;align-items:center;gap:2px;background:#FFF3CD;border:1px solid #FFD966;border-radius:10px;padding:1px 7px;font-size:10px;font-weight:700;color:#7A5700;cursor:pointer;" onclick="event.stopPropagation();editInvItem(${iid})">📍? No location</span>`:'';
         return `<div class="item-row">
         <div class="item-icon">${catIcon[i.category]||'📦'}</div>
         <div class="item-info">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
-            <div class="item-name">${i.name}</div>
+            <div class="item-name">${esc(i.name)}</div>
             <div style="display:flex;gap:4px;align-items:center;flex-shrink:0;">
-              <button class="btn btn-secondary btn-sm" style="padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();editInvItem('${i.id}')">✏️ Edit</button>
-              <button class="btn btn-secondary btn-sm" style="padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();moveToTools('${i.id}')">🔧 → Tools</button>
-              <button class="btn btn-sm" style="padding:3px 9px;font-size:11px;background:#f8d7da;color:#842029;border:1px solid #f5c2c7;" onclick="event.stopPropagation();deleteItem('${i.id}','inventory')">🗑️</button>
+              <button class="btn btn-secondary btn-sm" style="padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();editInvItem(${iid})">✏️ Edit</button>
+              <button class="btn btn-secondary btn-sm" style="padding:3px 9px;font-size:11px;" onclick="event.stopPropagation();moveToTools(${iid})">🔧 → Tools</button>
+              <button class="btn btn-sm" style="padding:3px 9px;font-size:11px;background:#f8d7da;color:#842029;border:1px solid #f5c2c7;" onclick="event.stopPropagation();deleteItem(${iid},'inventory')">🗑️</button>
             </div>
           </div>
-          <div class="item-meta">${i.location?'📍 '+i.location:locBadge}${i.notes?'<br>'+i.notes:''}</div>
-          ${i.driveLink?`<img src="${i.driveLink}" style="width:100%;max-height:120px;object-fit:cover;border-radius:7px;margin-top:7px;border:1px solid var(--border);cursor:pointer;" onclick="event.stopPropagation();openLightbox('${i.driveLink}')" onerror="this.style.display='none'">`:''
+          <div class="item-meta">${i.location?'📍 '+esc(i.location):locBadge}${i.notes?'<br>'+escBr(i.notes):''}</div>
+          ${photo?`<img src="${esc(photo)}" style="width:100%;max-height:120px;object-fit:cover;border-radius:7px;margin-top:7px;border:1px solid var(--border);cursor:pointer;" onclick="event.stopPropagation();openLightbox(${jsArg(photo)})" onerror="this.style.display='none'">`:''
 }
         </div>
       </div>`;}).join('')}
@@ -3122,6 +3145,16 @@ async function bulkScan(ev){
   ev.target.value='';
 }
 
+// v2.2: what the AI found is kept here (keyed by the result card), not packed into the buttons,
+// so names with apostrophes or quotes can't break the "Add" buttons.
+const _bulkScans = {};
+const TOOL_CATS = ['Power Tools','Handheld Power Tools','Hand Tools','Jigs','Measuring & Layout','Finishing','Clamps & Workholding','Safety','Other'];
+const TOOL_CONDITIONS = ['Excellent','Good','Fair','Needs Service'];
+const okCat  = c => TOOL_CATS.includes(c) ? c : 'Other';
+const okCond = c => TOOL_CONDITIONS.includes(c) ? c : 'Good';
+const dismissBtn = eid => `<button class="btn btn-secondary btn-sm" onclick="dismissBulk(${jsArg(eid)})">✕ Skip</button>`;
+function dismissBulk(eid){ delete _bulkScans[eid]; const el=$(eid); if(el) el.remove(); }
+
 async function bulkScanSingle(file, loc){
   const eid='bs-'+genId(), dataUrl=await f2url(file);
   const el=document.createElement('div'); el.className='card'; el.id=eid;
@@ -3129,16 +3162,17 @@ async function bulkScanSingle(file, loc){
   $('bulk-results').prepend(el);
   try {
     const b64=await imageFileToJpegB64(file);
-    const res=await workerFetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:400,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},{type:"text",text:'Identify this woodworking tool. ONLY JSON:\n{"name":"","brand":"","model":"","serial":"","category":"","condition":""}\nCategory: Power Tools/Hand Tools/Measuring & Layout/Finishing/Clamps & Workholding/Safety/Other\nCondition: Excellent/Good/Fair/Needs Service'}]}]})});
+    const res=await workerFetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:400,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},{type:"text",text:'Identify this woodworking tool. ONLY JSON:\n{"name":"","brand":"","model":"","serial":"","category":"","condition":""}\nCategory: '+TOOL_CATS.join('/')+'\nCondition: '+TOOL_CONDITIONS.join('/')}]}]})});
     const d=await res.json(), p=JSON.parse(d.content?.[0]?.text?.replace(/```json|```/g,'').trim()||'{}');
+    _bulkScans[eid]={ p, loc, file };
     el.innerHTML=`<img src="${dataUrl}" style="width:100%;max-height:110px;object-fit:cover;border-radius:7px;margin-bottom:8px;">
-      <div style="font-weight:600;font-size:14px;margin-bottom:3px;">${p.name||'Unknown Tool'}</div>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:7px;">${p.brand?p.brand+' · ':''}${p.model||''}<br>📍 ${loc}</div>
+      <div style="font-weight:600;font-size:14px;margin-bottom:3px;">${esc(p.name||'Unknown Tool')}</div>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:7px;">${p.brand?esc(p.brand)+' · ':''}${esc(p.model||'')}<br>📍 ${esc(loc)}</div>
       <div style="display:flex;gap:6px;">
-        <button class="btn btn-primary btn-sm" onclick="confirmBulk('${eid}','${encodeURIComponent(JSON.stringify(p))}','${encodeURIComponent(loc)}')">✅ Add to Tools</button>
-        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('${eid}').remove()">✕ Skip</button>
+        <button class="btn btn-primary btn-sm" onclick="confirmBulk(${jsArg(eid)})">✅ Add to Tools</button>
+        ${dismissBtn(eid)}
       </div>`;
-  } catch(e){ el.innerHTML=`<div style="font-size:13px;color:var(--red);">⚠️ Could not identify. <button class="btn btn-secondary btn-sm" onclick="document.getElementById('${eid}').remove()">Dismiss</button></div>`; }
+  } catch(e){ el.innerHTML=`<div style="font-size:13px;color:var(--red);">⚠️ Could not identify. ${dismissBtn(eid)}</div>`; }
 }
 
 async function bulkScanSet(file, loc){
@@ -3150,71 +3184,80 @@ async function bulkScanSet(file, loc){
     const b64=await imageFileToJpegB64(file);
     const res=await workerFetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,messages:[{role:"user",content:[
       {type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},
-      {type:"text",text:`You are looking at a photo of multiple woodworking tools or a tool set. Identify every individual item you can see. Return ONLY a JSON array (no markdown):\n[{"name":"","brand":"","category":"","condition":""},...]\nCategory: Power Tools/Hand Tools/Measuring & Layout/Finishing/Clamps & Workholding/Safety/Other\nCondition: Excellent/Good/Fair/Needs Service\nFor sets like drill bits or chisels, list each size/type individually if visible, or as a set if sizes are not clear.\nReturn ONLY the JSON array.`}
+      {type:"text",text:`You are looking at a photo of multiple woodworking tools or a tool set. Identify every individual item you can see. Return ONLY a JSON array (no markdown):\n[{"name":"","brand":"","category":"","condition":""},...]\nCategory: ${TOOL_CATS.join('/')}\nCondition: ${TOOL_CONDITIONS.join('/')}\nFor sets like drill bits or chisels, list each size/type individually if visible, or as a set if sizes are not clear.\nReturn ONLY the JSON array.`}
     ]}]})});
     const d=await res.json();
     let items=[];
     try{ items=JSON.parse(d.content?.[0]?.text?.replace(/```json|```/g,'').trim()||'[]'); }catch(e){}
-    if(!Array.isArray(items)||!items.length){ el.innerHTML=`<div style="font-size:13px;color:var(--red);">⚠️ Could not identify items. Try a clearer photo. <button class="btn btn-secondary btn-sm" onclick="document.getElementById('${eid}').remove()">Dismiss</button></div>`; return; }
+    if(!Array.isArray(items)||!items.length){ el.innerHTML=`<div style="font-size:13px;color:var(--red);">⚠️ Could not identify items. Try a clearer photo. ${dismissBtn(eid)}</div>`; return; }
+    _bulkScans[eid]={ items, loc, file };
     const rows=items.map((item,i)=>`
       <div class="set-item-row">
         <input type="checkbox" id="si-${eid}-${i}" checked style="width:18px;height:18px;accent-color:var(--accent);flex-shrink:0;">
-        <div><div class="set-item-name">${item.name||'Unknown'}</div>
-        <div class="set-item-cat">${item.brand?item.brand+' · ':''}${item.category||''} · ${item.condition||'Good'}</div></div>
+        <div><div class="set-item-name">${esc(item.name||'Unknown')}</div>
+        <div class="set-item-cat">${item.brand?esc(item.brand)+' · ':''}${esc(item.category||'')} · ${esc(item.condition||'Good')}</div></div>
       </div>`).join('');
     el.innerHTML=`
       <img src="${dataUrl}" style="width:100%;max-height:130px;object-fit:cover;border-radius:7px;margin-bottom:10px;">
-      <div style="font-weight:600;font-size:14px;margin-bottom:6px;">Found ${items.length} item${items.length>1?'s':''} · 📍 ${loc}</div>
+      <div style="font-weight:600;font-size:14px;margin-bottom:6px;">Found ${items.length} item${items.length>1?'s':''} · 📍 ${esc(loc)}</div>
       <div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Uncheck any items that are incorrect:</div>
       ${rows}
       <div class="set-actions">
-        <button class="btn btn-primary btn-sm" onclick="confirmSetIndividual('${eid}','${encodeURIComponent(JSON.stringify(items))}','${encodeURIComponent(loc)}')">✅ Add Individually</button>
-        <button class="btn btn-green btn-sm" onclick="confirmSetAsGroup('${eid}','${encodeURIComponent(JSON.stringify(items))}','${encodeURIComponent(loc)}')">📦 Add as Set</button>
-        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('${eid}').remove()">✕ Skip</button>
+        <button class="btn btn-primary btn-sm" onclick="confirmSetIndividual(${jsArg(eid)})">✅ Add Individually</button>
+        <button class="btn btn-green btn-sm" onclick="confirmSetAsGroup(${jsArg(eid)})">📦 Add as Set</button>
+        ${dismissBtn(eid)}
       </div>`;
-  } catch(e){ el.innerHTML=`<div style="font-size:13px;color:var(--red);">⚠️ Error: ${e.message} <button class="btn btn-secondary btn-sm" onclick="document.getElementById('${eid}').remove()">Dismiss</button></div>`; }
+  } catch(e){ el.innerHTML=`<div style="font-size:13px;color:var(--red);">⚠️ Error: ${esc(e.message)} ${dismissBtn(eid)}</div>`; }
 }
 
 function getCheckedSetItems(eid, items){
   return items.filter((item,i)=>{ const cb=document.getElementById(`si-${eid}-${i}`); return cb?cb.checked:true; });
 }
 
-function confirmSetIndividual(eid, itemsStr, locStr){
-  const items=JSON.parse(decodeURIComponent(itemsStr)), loc=decodeURIComponent(locStr);
-  const checked=getCheckedSetItems(eid, items);
+// v2.2: upload the scan photo for a single tool or a set; null if it fails (the caller stops)
+async function bulkPhotoUrl(scan){
+  try { showStatus('⏳ Uploading photo...',''); return await uploadToSupabaseStorage(scan.file,'tools'); }
+  catch(e){ console.warn('Photo upload failed:',e); showStatus('⚠️ Photo upload failed — nothing added yet. Try again.','err',5000); return null; }
+}
+
+function saveNewTool(tool){
+  tools.push(tool);
+  toSheet({action:'save',sheet:'Tools',id:tool.id,timestamp:new Date(tool.ts).toISOString(),category:tool.cat,name:tool.name,brand:tool.brand,model:tool.model,serial:tool.serial,location:tool.location,condition:tool.condition,notes:tool.notes,driveLink:tool.driveLink,hasMaintLog:'No'});
+}
+const newTool = (f) => ({id:genId(),ts:Date.now(),cat:'Other',name:'Unknown',brand:'',model:'',serial:'',date:'',price:'',location:'',manual:'',condition:'Good',notes:'',driveLink:'',hasMaint:false,maintLog:[],...f});
+
+function confirmSetIndividual(eid){
+  const scan=_bulkScans[eid]; if(!scan) return;
+  const checked=getCheckedSetItems(eid, scan.items);
   if(!checked.length){ showStatus('⚠️ No items selected','err'); return; }
-  checked.forEach(item=>{
-    const tool={id:genId(),ts:Date.now(),cat:item.category||'Other',name:item.name||'Unknown',brand:item.brand||'',model:'',serial:'',date:'',price:'',location:loc,manual:'',condition:item.condition||'Good',notes:'Added via set scan',driveLink:'',hasMaint:false,maintLog:[]};
-    tools.push(tool);
-    toSheet({action:'save',sheet:'Tools',id:tool.id,timestamp:new Date(tool.ts).toISOString(),category:tool.cat,name:tool.name,brand:tool.brand,location:tool.location,condition:tool.condition,notes:tool.notes,hasMaintLog:'No'});
-  });
-  saveLocal();
-  $(eid).innerHTML=`<div style="font-size:13px;color:var(--green);padding:4px 0;">✅ Added ${checked.length} tool${checked.length>1?'s':''} individually at ${loc}</div>`;
+  checked.forEach(item=>saveNewTool(newTool({cat:okCat(item.category),name:item.name||'Unknown',brand:item.brand||'',location:scan.loc,condition:okCond(item.condition),notes:'Added via set scan'})));
+  saveLocal(); delete _bulkScans[eid];
+  $(eid).innerHTML=`<div style="font-size:13px;color:var(--green);padding:4px 0;">✅ Added ${checked.length} tool${checked.length>1?'s':''} individually at ${esc(scan.loc)}</div>`;
   showStatus(`✅ ${checked.length} tools added!`,'ok'); renderToolList();
 }
 
-function confirmSetAsGroup(eid, itemsStr, locStr){
-  const items=JSON.parse(decodeURIComponent(itemsStr)), loc=decodeURIComponent(locStr);
-  const checked=getCheckedSetItems(eid, items);
+async function confirmSetAsGroup(eid){
+  const scan=_bulkScans[eid]; if(!scan) return;
+  const checked=getCheckedSetItems(eid, scan.items);
   if(!checked.length){ showStatus('⚠️ No items selected','err'); return; }
   const suggested=(checked[0]?.name?.replace(/[^a-zA-Z\s]/g,'').trim()||'Tool')+' Set';
   const setName=prompt('Name for this set?\n(e.g. "Hammer Set", "Forstner Bit Set")', suggested);
   if(!setName) return;
-  const itemList=checked.map(i=>i.name).join(', ');
-  const tool={id:genId(),ts:Date.now(),cat:checked[0]?.category||'Other',name:setName,brand:checked[0]?.brand||'',model:'',serial:'',date:'',price:'',location:loc,manual:'',condition:'Good',notes:`Set contains: ${itemList}`,driveLink:'',hasMaint:false,maintLog:[]};
-  tools.push(tool); saveLocal();
-  toSheet({action:'save',sheet:'Tools',id:tool.id,timestamp:new Date(tool.ts).toISOString(),category:tool.cat,name:tool.name,brand:tool.brand,location:tool.location,condition:tool.condition,notes:tool.notes,hasMaintLog:'No'});
-  $(eid).innerHTML=`<div style="font-size:13px;color:var(--green);padding:4px 0;">✅ "${setName}" (${checked.length} items) added at ${loc}</div>`;
+  const photo=await bulkPhotoUrl(scan); if(photo===null) return;
+  const tool=newTool({cat:okCat(checked[0]?.category),name:setName,brand:checked[0]?.brand||'',location:scan.loc,notes:`Set contains: ${checked.map(i=>i.name).join(', ')}`,driveLink:photo});
+  saveNewTool(tool); saveLocal(); delete _bulkScans[eid];
+  $(eid).innerHTML=`<div style="font-size:13px;color:var(--green);padding:4px 0;">✅ "${esc(setName)}" (${checked.length} items) added at ${esc(scan.loc)}</div>`;
   showStatus(`✅ ${setName} added!`,'ok'); renderToolList();
 }
 
-function confirmBulk(eid,pStr,locStr){
-  const p=JSON.parse(decodeURIComponent(pStr)), loc=decodeURIComponent(locStr);
-  const tool={id:genId(),ts:Date.now(),cat:p.category||'Other',name:p.name||'Unknown',brand:p.brand||'',model:p.model||'',serial:p.serial||'',date:'',price:'',location:loc,manual:'',condition:p.condition||'Good',notes:'Added via bulk scan',driveLink:'',hasMaint:false,maintLog:[]};
-  tools.push(tool); saveLocal();
-  toSheet({action:'save',sheet:'Tools',id:tool.id,timestamp:new Date(tool.ts).toISOString(),category:tool.cat,name:tool.name,brand:tool.brand,model:tool.model,serial:tool.serial,location:tool.location,condition:tool.condition,notes:tool.notes,hasMaintLog:'No'});
-  $(eid).innerHTML=`<div style="font-size:13px;color:var(--green);padding:3px 0;">✅ <strong>${tool.name}</strong> added at ${loc}</div>`;
-  showStatus('✅ '+tool.name+' added!','ok');
+async function confirmBulk(eid){
+  const scan=_bulkScans[eid]; if(!scan) return;
+  const p=scan.p||{};
+  const photo=await bulkPhotoUrl(scan); if(photo===null) return;
+  const tool=newTool({cat:okCat(p.category),name:p.name||'Unknown',brand:p.brand||'',model:p.model||'',serial:p.serial||'',location:scan.loc,condition:okCond(p.condition),notes:'Added via bulk scan',driveLink:photo});
+  saveNewTool(tool); saveLocal(); delete _bulkScans[eid];
+  $(eid).innerHTML=`<div style="font-size:13px;color:var(--green);padding:3px 0;">✅ <strong>${esc(tool.name)}</strong> added at ${esc(scan.loc)}</div>`;
+  showStatus('✅ '+tool.name+' added!','ok'); renderToolList();
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -3277,9 +3320,11 @@ function renderResList() {
   const groups={};
   list.forEach(r=>{ if(!groups[r.type]) groups[r.type]=[]; groups[r.type].push(r); });
 
-  cont.innerHTML = typeOrder.filter(t=>groups[t]).map(type=>{
+  // v2.2: any other type gets its own group at the end instead of being hidden
+  const allTypes=[...typeOrder, ...Object.keys(groups).filter(t=>!typeOrder.includes(t))];
+  cont.innerHTML = allTypes.filter(t=>groups[t]).map(type=>{
     const items=groups[type];
-    return `<div class="res-group-header">${RES_ICONS[type]||'📌'} ${type} <span style="font-size:13px;color:var(--muted);font-family:'DM Sans',sans-serif;font-weight:400;">(${items.length})</span></div>
+    return `<div class="res-group-header">${RES_ICONS[type]||'📌'} ${esc(type||'Other')} <span style="font-size:13px;color:var(--muted);font-family:'DM Sans',sans-serif;font-weight:400;">(${items.length})</span></div>
     ${items.map(r=>{
       const yt=ytThumb(r.url), dt=driveThumb(r.url);
       const linkedProj=r.projectId?projects.find(p=>p.id===r.projectId):null;
@@ -3288,17 +3333,17 @@ function renderResList() {
           <div class="res-type-icon">${RES_ICONS[r.type]||'📌'}</div>
           <div class="res-body">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
-              <div class="res-title">${r.title}</div>
+              <div class="res-title">${esc(r.title)}</div>
               ${menuBtn(r.id,'resource')}
             </div>
             <div class="res-meta">${fmtTs(r.ts)}</div>
-            ${r.notes?`<div class="res-notes">${r.notes}</div>`:''}
-            ${r.ideaNote?`<div class="res-notes" style="font-style:italic;color:var(--charcoal);">${r.ideaNote}</div>`:''}
-            ${yt?`<img src="${yt}" class="res-yt-thumb" onerror="this.style.display='none'">`:''}
-            ${!yt&&dt?`<img src="${dt}" class="res-thumb" onerror="this.style.display='none'">`:''}
-            ${r.url?`<a href="${r.url}" target="_blank" class="res-link">🔗 Open ${r.type==='Videos'?'Video':r.type==='Plans & Documents'?'Document':'Link'} ↗</a>`:''}
-            ${linkedProj?`<div class="res-proj-tag">📋 ${linkedProj.name}</div>`:''}
-            ${r.toolId?`<div class="res-proj-tag" style="background:#E8F5E3;color:#3A6B2A;">🔧 ${tools.find(t=>t.id===r.toolId)?.name||'Tool'}</div>`:''}
+            ${r.notes?`<div class="res-notes">${escBr(r.notes)}</div>`:''}
+            ${r.ideaNote?`<div class="res-notes" style="font-style:italic;color:var(--charcoal);">${escBr(r.ideaNote)}</div>`:''}
+            ${yt?`<img src="${esc(yt)}" class="res-yt-thumb" onerror="this.style.display='none'">`:''}
+            ${!yt&&dt?`<img src="${esc(dt)}" class="res-thumb" onerror="this.style.display='none'">`:''}
+            ${safeUrl(r.url)?`<a href="${esc(safeUrl(r.url))}" target="_blank" rel="noopener" class="res-link">🔗 Open ${r.type==='Videos'?'Video':r.type==='Plans & Documents'?'Document':'Link'} ↗</a>`:''}
+            ${linkedProj?`<div class="res-proj-tag">📋 ${esc(linkedProj.name)}</div>`:''}
+            ${r.toolId?`<div class="res-proj-tag" style="background:#E8F5E3;color:#3A6B2A;">🔧 ${esc(tools.find(t=>t.id===r.toolId)?.name||'Tool')}</div>`:''}
           </div>
         </div>
       </div>`;
@@ -3363,10 +3408,10 @@ function buildSystemPrompt(){
     ? jigsArr.map(j=>`• ${j.name}${j.notes?' — '+j.notes:''}${j.location?' (location: '+j.location+')':''}`).join('\n')
     : 'No jigs inventoried yet';
   const projSum=projects.length
-    ? projects.slice(0,25).map(p=>`[${p.status}] ${p.name}${p.wood?' — '+p.wood:''}${(p.tags||[]).length?' ['+p.tags.join(',')+']':''}${p.lessons?'\nLessons: '+p.lessons:''}`).join('\n')
+    ? projects.slice().sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,25).map(p=>`[${p.status}] ${p.name}${p.wood?' — '+p.wood:''}${(p.tags||[]).length?' ['+p.tags.join(',')+']':''}${p.lessons?'\nLessons: '+p.lessons:''}`).join('\n')
     : 'No projects logged yet';
   const resSum=resources.length
-    ? resources.slice(0,15).map(r=>`[${r.type}] ${r.title}${r.url?' — '+r.url:''}`).join('\n')
+    ? resources.slice().sort((a,b)=>(b.ts||0)-(a.ts||0)).slice(0,15).map(r=>`[${r.type}] ${r.title}${r.url?' — '+r.url:''}`).join('\n')
     : 'No resources saved yet';
   const supSum=inventory.length
     ? inventory.map(i=>`${i.name}${i.category?' ('+i.category+')':''}${i.location?' @ '+i.location:''}`).join(', ')
@@ -3413,7 +3458,8 @@ WORK MODE ACTIVE: You are guiding Ed step-by-step through a project.
 
 function chatAppend(role,text,hasPhoto=false){
   const c=$('chat-messages'), d=document.createElement('div'); d.className='chat-msg '+role;
-  d.innerHTML=`<div class="sender">${role==='user'?'You':'Advisor'}</div><div class="chat-bubble">${hasPhoto?'📷 ':''}${text.replace(/\n/g,'<br>').replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>').replace(/\*(.*?)\*/g,'<em>$1</em>')}</div>`;
+  // v2.2: escape first, then apply the simple **bold** / *italic* formatting
+  d.innerHTML=`<div class="sender">${role==='user'?'You':'Advisor'}</div><div class="chat-bubble">${hasPhoto?'📷 ':''}${escBr(text).replace(/\*\*(.*?)\*\*/g,'<strong>$1</strong>').replace(/\*(.*?)\*/g,'<em>$1</em>')}</div>`;
   c.appendChild(d); c.scrollTop=c.scrollHeight;
 }
 
@@ -3428,20 +3474,36 @@ async function _doSend(msg, b64, mime){
   if(b64) uc.push({type:"image",source:{type:"base64",media_type:mime,data:b64}});
   uc.push({type:"text",text:msg||"Analyze this woodworking image — identify wood species, grain, defects, or describe what you see and provide relevant advice."});
 
-  // Add to history
+  // v2.2: only the newest photo is sent; earlier photos are replaced with a short note
+  // (each message used to re-upload every photo in the conversation)
+  if(b64) chatHistory.forEach(m=>{
+    if(m.role==='user' && Array.isArray(m.content) && m.content.some(c=>c.type==='image'))
+      m.content=[{type:'text',text:'[photo shared earlier]'}, ...m.content.filter(c=>c.type!=='image')];
+  });
   chatHistory.push({role:"user", content:uc});
   if(chatHistory.length>40) chatHistory=chatHistory.slice(-40); // cap at 20 turns
+  while(chatHistory.length && chatHistory[0].role!=='user') chatHistory.shift();   // must start with a question
 
   try {
     const res=await workerFetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},
       body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1200,system:buildSystemPrompt(),messages:chatHistory})});
-    const d=await res.json();
+    const d=await res.json().catch(()=>({}));
     $('ld')?.remove();
-    const reply=d.content?.[0]?.text||'Sorry, no response. Try again.';
-    chatHistory.push({role:"assistant",content:[{type:"text",text:reply}]});
-    if(chatHistory.length>40) chatHistory=chatHistory.slice(-40);
-    chatAppend('ai',reply);
-  } catch(e){ $('ld')?.remove(); chatAppend('ai','⚠️ Connection error. Check your API key and internet.'); }
+    const reply=(d.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('\n').trim();
+    if(!res.ok || d.error || !reply){
+      // v2.2: say what actually went wrong, and forget the failed question so the next one works
+      chatHistory.pop();
+      const why = d.error ? (d.error.message || (typeof d.error==='string'?d.error:JSON.stringify(d.error))) : ('no answer (status '+res.status+')');
+      chatAppend('ai','⚠️ The Advisor could not answer: '+why);
+    } else {
+      chatHistory.push({role:"assistant",content:[{type:"text",text:reply}]});
+      if(chatHistory.length>40) chatHistory=chatHistory.slice(-40);
+      chatAppend('ai',reply);
+    }
+  } catch(e){
+    $('ld')?.remove(); chatHistory.pop();
+    chatAppend('ai', e.message==='Not signed in' ? '⚠️ Please sign in again, then resend your question.' : '⚠️ Could not reach the Advisor — check your internet connection and try again.');
+  }
   $('send-btn').disabled=false; clearChatPhoto();
 }
 
@@ -3616,7 +3678,7 @@ const FAQ_DATA = [
   {
     q: 'Where is my Anthropic API key stored now?',
     a: `Your API key is stored securely in your <strong>Cloudflare Worker</strong> as an encrypted secret — it is no longer in the HTML file at all.<br><br>
-    A copy of the key is also saved in a <strong>Notepad file on your desktop</strong> as a backup.<br><br>
+    Don't keep a copy of the key anywhere else (no notes or text files). If you ever need it again, simply create a new key in the Anthropic Console and paste it into Cloudflare.<br><br>
     To update or replace the key: go to <strong>cloudflare.com → Workers & Pages → egcw-proxy → Settings → Variables and Secrets</strong> → Rotate <code>ANTHROPIC_KEY</code> and paste the new key.`
   },
   {
@@ -3808,7 +3870,7 @@ async function renderImportQueue(){
       var sel  = importSelectedUrls.has(url);
       var bdr  = sel ? '3px solid #C4773B' : '3px solid transparent';
       html += '<span data-url="'+safe+'" style="position:relative;display:inline-block;width:96px;height:96px;margin:3px;cursor:pointer;vertical-align:top;" onclick="importToggleSelect(&quot;'+safe+'&quot;)">'
-            + '<img src="'+url+'" style="width:96px;height:96px;object-fit:cover;border-radius:8px;border:'+bdr+';display:block;" loading="lazy">'
+            + '<img src="'+esc(url)+'" style="width:96px;height:96px;object-fit:cover;border-radius:8px;border:'+bdr+';display:block;" loading="lazy">'
             + '<span class="import-check" style="position:absolute;top:3px;left:3px;background:#C4773B;color:white;border-radius:50%;width:20px;height:20px;font-size:13px;font-weight:700;line-height:20px;text-align:center;display:'+(sel?'block':'none')+';">&#10003;</span>'
             + '<button onclick="event.stopPropagation();importDeletePhoto(&quot;'+safe+'&quot;)" style="position:absolute;top:2px;right:2px;background:rgba(0,0,0,0.6);border:none;color:white;border-radius:50%;width:20px;height:20px;font-size:11px;cursor:pointer;line-height:20px;text-align:center;">&#x2715;</button>'
             + '</span>';
@@ -3912,7 +3974,7 @@ function importCreateNew(){
   $('import-new-form').style.display='block';
   $('import-existing-picker').style.display='none';
   const prev=$('import-new-photo-preview');
-  if(prev) prev.innerHTML=[...importSelectedUrls].map(function(u){ return '<img src="'+u+'" style="width:60px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--border);">'; }).join('');
+  if(prev) prev.innerHTML=[...importSelectedUrls].map(function(u){ return '<img src="'+esc(u)+'" style="width:60px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--border);">'; }).join('');
   $('imp-name').focus();
   $('import-new-form').scrollIntoView({behavior:'smooth',block:'start'});
 }
@@ -3922,7 +3984,7 @@ function importAddToExisting(){
   $('import-new-form').style.display='none';
   $('import-existing-picker').style.display='block';
   const prev=$('import-existing-photo-preview');
-  if(prev) prev.innerHTML=[...importSelectedUrls].map(function(u){ return '<img src="'+u+'" style="width:60px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--border);">'; }).join('');
+  if(prev) prev.innerHTML=[...importSelectedUrls].map(function(u){ return '<img src="'+esc(u)+'" style="width:60px;height:60px;object-fit:cover;border-radius:6px;border:1px solid var(--border);">'; }).join('');
   $('imp-proj-search').value='';
   renderImportProjectPicker();
   $('import-existing-picker').scrollIntoView({behavior:'smooth',block:'start'});
@@ -3939,12 +4001,12 @@ function renderImportProjectPicker(){
   const el=$('import-proj-list'); if(!el) return;
   if(!sorted.length){ el.innerHTML='<div style="text-align:center;color:var(--muted);padding:20px;font-size:13px;">No projects found</div>'; return; }
   el.innerHTML=sorted.map(function(p){
-    return '<div style="display:flex;align-items:center;gap:10px;padding:10px;border-bottom:1px solid var(--border);cursor:pointer;" onclick="importAssignToProject(\'' + p.id + '\')">' 
+    return '<div style="display:flex;align-items:center;gap:10px;padding:10px;border-bottom:1px solid var(--border);cursor:pointer;" onclick="importAssignToProject(' + jsArg(p.id) + ')">'
       +'<div style="flex:1;min-width:0;">'
-      +'<div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+p.name+'</div>'
-      +'<div style="font-size:11px;color:var(--muted);">'+(p.wood?''+p.wood+' - ':'')+p.status+'</div>'
+      +'<div style="font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">'+esc(p.name)+'</div>'
+      +'<div style="font-size:11px;color:var(--muted);">'+(p.wood?esc(p.wood)+' - ':'')+esc(p.status)+'</div>'
       +'</div>'
-      +'<span class="badge '+(BC[p.status]||'')+'" style="flex-shrink:0;font-size:10px;">'+p.status+'</span>'
+      +'<span class="badge '+(BC[p.status]||'')+'" style="flex-shrink:0;font-size:10px;">'+esc(p.status)+'</span>'
       +'</div>';
   }).join('');
 }
