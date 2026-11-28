@@ -1049,8 +1049,8 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 const WORKER_URL    = "https://egcw-proxy.ed-53c.workers.dev";
 const SUPABASE_URL  = "https://boousgzchnrrhrlyhday.supabase.co"; // proxied through Worker
 const STORAGE_KEY   = 'egcw_v5'; // bumped to clear duplicate data from previous builds
-const APP_VERSION   = 'v2.0';
-const APP_BUILD     = 'Nov 26, 2026';
+const APP_VERSION   = 'v2.1';
+const APP_BUILD     = 'Nov 28, 2026';
 
 // ════════════════════════════════════════════════════════════════
 // SIGN-IN (v2.0) — every Worker call carries the login token
@@ -1146,7 +1146,8 @@ async function workerFetch(url, opts = {}) {
 }
 
 async function signOut() {
-  if (!confirm('Sign out of the workshop app on this device?')) return;
+  const waiting = loadOutbox().length;   // v2.1
+  if (!confirm('Sign out of the workshop app on this device?' + (waiting ? '\n\n⚠️ ' + waiting + ' change' + (waiting > 1 ? 's have' : ' has') + ' not uploaded yet and will be lost.' : ''))) return;
   const a = getAuth();
   if (a) {
     try { await fetch(WORKER_URL + '/auth', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + a.access_token }, body: JSON.stringify({ action: 'signOut' }) }); } catch (e) {}
@@ -1154,6 +1155,7 @@ async function signOut() {
   clearAuth();
   // Remove this device's saved copy of the workshop data
   ['_tools', '_projects', '_inv', '_res', '_ctags'].forEach(k => localStorage.removeItem(STORAGE_KEY + k));
+  localStorage.removeItem(OUTBOX_KEY);   // v2.1
   location.reload();
 }
 
@@ -1199,26 +1201,40 @@ function loadLocal() {
 async function syncFromSupabase() {
   showSyncBanners('syncing');
   try {
+    // v2.1: upload any changes still waiting on this device first. If some can't be sent,
+    // keep showing this device's copy so a download can't overwrite them.
+    const waiting = await flushOutbox();
+    if (waiting) { showSyncBanners('pending', waiting); renderAll(); return; }
+
     const tables = ['projects','tools','maintenance','supplies','resources'];
     const fetches = tables.map(table =>
       workerFetch(WORKER_URL + '/supabase', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'select', table })
-      }).then(r => r.json()).then(data => ({ table, rows: Array.isArray(data) ? data : [] }))
+      }).then(async r => {
+        // v2.1: a server error is a failed sync, not an empty table
+        const data = await r.json().catch(() => null);
+        if (!r.ok || !Array.isArray(data)) {
+          const why = data && data.error ? (typeof data.error === 'string' ? data.error : JSON.stringify(data.error)) : ('status ' + r.status);
+          throw new Error('Could not load ' + table + ': ' + why);
+        }
+        return { table, rows: data };
+      })
     );
     const results = await Promise.all(fetches);
     const all = {};
     results.forEach(({ table, rows }) => { all[table] = rows; });
 
     // Map Supabase lowercase column names into the row-array shape the rest of the sync logic expects
-    const pData = all.projects?.length  ? { rows: all.projects.map(o =>  [o.id,o.timestamp,o.name,o.description,o.wood,o.dims,o.status,o.lessons,o.madefor,o.recipient,o.drivelink,o.tools,o.toolnotes,o.notes,o.tags,o.priority,o.sourceurl,o.nextsteps]) } : null;
-    const tData = all.tools?.length     ? { rows: all.tools.map(o =>     [o.id,o.timestamp,o.category,o.name,o.brand,o.model,o.serial,o.purchasedate,o.price,o.location,o.manual,o.condition,o.notes,o.drivelink,o.hasmaintlog,o.maintschedule||'']) } : null;
-    const iData = all.supplies?.length  ? { rows: all.supplies.map(o =>  [o.id,o.timestamp,o.name,o.category,o.location,o.notes,o.drivelink||'']) } : null;
-    const rData = all.resources?.length ? { rows: all.resources.map(o => [o.id,o.timestamp,o.title,o.type,o.url,o.notes,o.ideanote,o.projectid,o.toolid]) } : null;
-    const mData = all.maintenance?.length?{ rows: all.maintenance.map(o=>[o.id,o.toolid,o.toolname,o.date,o.note]) } : null;
+    // v2.1: every table that loaded replaces the device copy, even when it's empty
+    const pData = { rows: all.projects.map(o =>  [o.id,o.timestamp,o.name,o.description,o.wood,o.dims,o.status,o.lessons,o.madefor,o.recipient,o.drivelink,o.tools,o.toolnotes,o.notes,o.tags,o.priority,o.sourceurl,o.nextsteps]) };
+    const tData = { rows: all.tools.map(o =>     [o.id,o.timestamp,o.category,o.name,o.brand,o.model,o.serial,o.purchasedate,o.price,o.location,o.manual,o.condition,o.notes,o.drivelink,o.hasmaintlog,o.maintschedule||'']) };
+    const iData = { rows: all.supplies.map(o =>  [o.id,o.timestamp,o.name,o.category,o.location,o.notes,o.drivelink||'']) };
+    const rData = { rows: all.resources.map(o => [o.id,o.timestamp,o.title,o.type,o.url,o.notes,o.ideanote,o.projectid,o.toolid]) };
+    const mData = { rows: all.maintenance.map(o=>[o.id,o.toolid,o.toolname,o.date,o.note]) };
 
-    if (pData?.rows?.length) {
+    {
       // Build a map of existing local projects to preserve any local-only data
       const localProjMap = {};
       projects.forEach(p => { localProjMap[p.id] = p; });
@@ -1232,7 +1248,7 @@ async function syncFromSupabase() {
         sheetIds.add(id);
         return {
           ...(localProjMap[id]||{}),
-          id, ts:r[1]?new Date(r[1]).getTime():Date.now(),
+          id, ...tsFields(r[1]),
           name:r[2]||'', desc:r[3]||'', wood:r[4]||'', dims:r[5]||'',
           status, lessons:r[7]||'', madeFor:r[8]||'Self',
           recipient:r[9]||'', driveLink:(r[10]||'').split(' | ').filter(Boolean)[0]||'',
@@ -1246,7 +1262,7 @@ async function syncFromSupabase() {
       projects = sheetProjects.filter(p => { if(seen.has(p.id)) return false; seen.add(p.id); return true; });
     }
 
-    if (tData?.rows?.length) {
+    {
       const localToolMap = {};
       tools.forEach(t => { localToolMap[t.id] = t; });
       const seen = new Set();
@@ -1254,37 +1270,37 @@ async function syncFromSupabase() {
         const id = r[0]||genId();
         return {
           ...(localToolMap[id]||{}),
-          id, ts:r[1]?new Date(r[1]).getTime():Date.now(),
+          id, ...tsFields(r[1]),
           cat:r[2]||'Other', name:r[3]||'', brand:r[4]||'', model:r[5]||'',
           serial:r[6]||'', date:r[7]||'', price:r[8]||'', location:r[9]||'',
           manual:r[10]||'', condition:r[11]||'Good', notes:r[12]||'',
           driveLink:r[13]||'', hasMaint:r[14]==='Yes',
           maintSchedule:r[15]||'',
           maintIntervalDays: r[15] ? (()=>{ try{ return JSON.parse(r[15]).interval_days||0; }catch(e){ return 0; } })() : 0,
-          maintLog: localToolMap[id]?.maintLog || []
+          maintLog: []   // v2.1: rebuilt from the server's maintenance table below
         };
       }).filter(t => { if(seen.has(t.id)) return false; seen.add(t.id); return true; });
     }
 
-    if (iData?.rows?.length) {
+    {
       const seen = new Set();
       inventory = iData.rows.map(r => ({
-        id:r[0]||genId(), ts:r[1]?new Date(r[1]).getTime():Date.now(),
+        id:r[0]||genId(), ...tsFields(r[1]),
         name:r[2]||'', category:r[3]||'Miscellaneous', location:r[4]||'', notes:r[5]||'', driveLink:r[6]||''
       })).filter(i => { if(seen.has(i.id)) return false; seen.add(i.id); return true; });
     }
 
-    if (rData?.rows?.length) {
+    {
       const seen = new Set();
       resources = rData.rows.map(r => ({
-        id:r[0]||genId(), ts:r[1]?new Date(r[1]).getTime():Date.now(),
+        id:r[0]||genId(), ...tsFields(r[1]),
         title:r[2]||'', type:r[3]||'Articles', url:r[4]||'',
         notes:r[5]||'', ideaNote:r[6]||'', projectId:r[7]||'', toolId:r[8]||''
       })).filter(r => { if(seen.has(r.id)) return false; seen.add(r.id); return true; });
     }
 
-    // Restore maintenance log entries from Maintenance sheet
-    if (mData?.rows?.length) {
+    // Restore maintenance log entries from the maintenance table
+    {
       mData.rows.forEach(r => {
         const toolId = r[1]||'', date = r[3]||'', note = r[4]||'';
         if (!toolId || !note) return;
@@ -1298,24 +1314,28 @@ async function syncFromSupabase() {
           }
         }
       });
+      // v2.1: oldest → newest, so "last entry" really is the latest service
+      tools.forEach(t => (t.maintLog||[]).sort((a,b) => String(a.date||'').localeCompare(String(b.date||''))));
     }
     saveLocal();
     showSyncBanners('done');
     renderAll();
 
-    checkMaintNotifications();
+    checkMaintNotifications();   // v2.1: never throws, at most once a day
   } catch(e) {
-    showSyncBanners('error');
+    console.warn('Sync failed:', e);
+    showSyncBanners('error', e && e.message);
   }
 }
 
-function showSyncBanners(state) {
+function showSyncBanners(state, detail) {
   const bannerIds = ['sync-banner-projects','sync-banner-shop','sync-banner-resources'];
+  const d = String(detail == null ? '' : detail).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const msgs = {
     syncing:   `<div class="sync-banner"><div class="sync-text"><strong>🔄 Syncing from Supabase...</strong><span>Loading your saved data</span></div></div>`,
-    migrating: `<div class="sync-banner" style="background:#3A5F8A;"><div class="sync-text"><strong>🚚 One-time migration in progress...</strong><span>Moving your data to Supabase — just once!</span></div></div>`,
     done:      '',
-    error:     `<div class="sync-banner" style="background:var(--charcoal);"><div class="sync-text"><strong>⚠️ Sync failed</strong><span>Using local data — check internet</span></div><button class="btn btn-secondary btn-sm" onclick="syncFromSupabase()">Retry</button></div>`
+    pending:   `<div class="sync-banner" style="background:#7A5700;"><div class="sync-text"><strong>⏳ ${d} change${d==='1'?'':'s'} waiting to upload</strong><span>Showing this device's copy until they're sent — check your connection</span></div><button class="btn btn-secondary btn-sm" onclick="syncFromSupabase()">Retry</button></div>`,
+    error:     `<div class="sync-banner" style="background:var(--charcoal);"><div class="sync-text"><strong>⚠️ Sync failed</strong><span>Showing this device's copy${d?' — '+d:' — check internet'}</span></div><button class="btn btn-secondary btn-sm" onclick="syncFromSupabase()">Retry</button></div>`
   };
   bannerIds.forEach(id => { const el=document.getElementById(id); if(el) el.innerHTML=msgs[state]||''; });
 }
@@ -1327,6 +1347,19 @@ const $ = id => document.getElementById(id);
 const gv = id => ($( id) ? $(id).value.trim() : '');
 const genId = () => Date.now().toString(36) + Math.random().toString(36).slice(2,6);
 const fmtTs = ts => ts ? new Date(ts).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'}) : '';
+
+// v2.1: a record's date from the server. `tsRaw` is the exact text stored, sent back unchanged
+// on every save so editing never changes a record's date (or where it sorts). `ts` is for
+// sorting/display only; 0 when the text isn't a date (never "now", never NaN).
+function tsFields(raw) {
+  const s = raw == null ? '' : String(raw);
+  const n = s ? new Date(s).getTime() : NaN;
+  return { ts: isNaN(n) ? 0 : n, tsRaw: s };
+}
+
+// v2.1: one rule for which project list a status belongs to
+const STATUS_LIST = { 'Idea':'ideas', 'Planned':'planned', 'In Progress':'progress', 'Completed':'completed' };
+const statusList = s => STATUS_LIST[s] || 'planned';
 
 function showStatus(msg, type='', ms=2800) {
   const b = $('status-bar');
@@ -1379,6 +1412,10 @@ async function toSupabase(p) {
         const col = colMap[k] || k.toLowerCase();
         record[col] = (v === undefined || v === null) ? '' : String(v);
       });
+      // v2.1: send back the record's original date text exactly as the server had it
+      const type = { Projects:'project', Tools:'tool', Supplies:'inventory', Resources:'resource' }[p.sheet];
+      const item = type ? findItem(p.id, type) : null;
+      if (item && item.tsRaw) record.timestamp = item.tsRaw;
       payload.record = record;
     }
 
@@ -1387,18 +1424,55 @@ async function toSupabase(p) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    const data = await res.json();
-    if (data.error) console.warn('Supabase error:', data.error);
-    return data;
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && !data.error) return { ok: true };
+    const why = data && data.error ? (typeof data.error === 'string' ? data.error : JSON.stringify(data.error)) : ('status ' + res.status);
+    console.warn('Supabase error:', why);
+    // Server trouble or sign-in trouble: keep it and try again later. Anything else was refused.
+    return { ok: false, retry: res.status >= 500 || res.status === 401 || res.status === 429, error: why };
   } catch(e) {
     console.warn('toSupabase failed:', e);
-    return null;
+    return { ok: false, retry: true, error: e.message };   // offline / not signed in
   }
 }
 
-// Supabase is the sole data destination. Google Sheets is a read-only archive.
+// ════════════════════════════════════════════════════════════════
+// OUTBOX (v2.1) — every save/delete is queued on the device and sent in order.
+// Nothing is lost if the connection drops: it's retried on the next save or sync,
+// and sync won't overwrite this device's data while changes are still waiting.
+// ════════════════════════════════════════════════════════════════
+const OUTBOX_KEY = 'egcw_outbox';
+let _flushing = null;
+function loadOutbox() { try { return JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]'); } catch (e) { return []; } }
+function saveOutbox(q) { localStorage.setItem(OUTBOX_KEY, JSON.stringify(q)); }
+
+// Send everything waiting. Resolves to how many changes are still waiting.
+function flushOutbox() {
+  if (_flushing) return _flushing;
+  _flushing = (async () => {
+    const refused = [];
+    while (true) {
+      const q = loadOutbox();
+      if (!q.length) break;
+      const r = await toSupabase(q[0]);
+      if (!r.ok && r.retry) break;                       // try again later, keep order
+      const q2 = loadOutbox(); q2.shift(); saveOutbox(q2); // sent, or refused for good
+      if (!r.ok) refused.push((q[0].name || q[0].title || q[0].note || q[0].sheet) + ': ' + r.error);
+    }
+    const left = loadOutbox().length;
+    if (refused.length) showStatus('⚠️ Supabase refused a change — ' + refused[0], 'err', 7000);
+    else if (left) showStatus('⏳ Saved on this device — ' + left + ' change' + (left > 1 ? 's' : '') + ' waiting to upload', 'err', 4500);
+    return left;
+  })();
+  _flushing.finally(() => { _flushing = null; });
+  return _flushing;
+}
+
+// Queue a save/delete and send it. (Name kept from the Google Sheets days; it now writes to Supabase.)
 async function toSheet(p) {
-  toSupabase(p).catch(e => console.warn('Supabase write failed:', e));
+  const q = loadOutbox(); q.push(p); saveOutbox(q);
+  if (_flushing) await _flushing.catch(() => {});   // let a running send finish, then send this one too
+  return flushOutbox();
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -1679,14 +1753,21 @@ async function updateTool(id) {
   if(hasSched&&schedJson){ try{ const p=JSON.parse(schedJson); maintSchedule=schedJson; maintIntervalDays=p.interval_days||0; }catch(e){} }
   if(!hasSched){ maintSchedule=''; maintIntervalDays=0; }
   let driveLink = existing.driveLink||'';
-  if(window._saveToolPhotoOnCreate && window._pendingToolPhotoFile){
-    try{ showStatus('⏳ Uploading photo...',''); driveLink=await uploadToSupabaseStorage(window._pendingToolPhotoFile,'tools'); }catch(e){ console.warn('Photo upload failed:',e); }
-    window._pendingToolPhotoFile=null; window._saveToolPhotoOnCreate=false;
+  // v2.1: either a picked photo or a scanned photo the user said "Yes" to; a failed upload stops the save
+  const photo = window._saveToolPhotoOnCreate && (window._pendingToolPhotoFile || window._pendingToolPhoto?.file);
+  if(photo){
+    try{ showStatus('⏳ Uploading photo...',''); driveLink=await uploadToSupabaseStorage(photo,'tools'); }
+    catch(e){ console.warn('Photo upload failed:',e); showStatus('⚠️ Photo upload failed — nothing saved yet. Try Update again.','err',5000); return; }
+    window._pendingToolPhotoFile=null; window._pendingToolPhoto=null; window._saveToolPhotoOnCreate=false;
   }
   tools[idx]={...existing, cat:gv('t-category'),name,brand:gv('t-brand'),model:gv('t-model'),serial:gv('t-serial'),date:gv('t-date'),price:gv('t-price'),location:loc,manual:gv('t-manual'),condition:gv('t-condition'),notes:gv('t-notes'),driveLink,maintSchedule,maintIntervalDays};
-  if(hasMaint&&maintNote){ if(!tools[idx].maintLog) tools[idx].maintLog=[]; tools[idx].maintLog.push({date:new Date().toISOString().split('T')[0],note:maintNote}); }
+  const today=new Date().toISOString().split('T')[0];
+  if(hasMaint&&maintNote){ if(!tools[idx].maintLog) tools[idx].maintLog=[]; tools[idx].maintLog.push({date:today,note:maintNote}); tools[idx].hasMaint=true; }
   saveLocal();
-  toSheet({action:'save',sheet:'Tools',id,timestamp:new Date(tools[idx].ts).toISOString(),category:tools[idx].cat,name:tools[idx].name,brand:tools[idx].brand,model:tools[idx].model,serial:tools[idx].serial,location:tools[idx].location,condition:tools[idx].condition,notes:tools[idx].notes,driveLink:tools[idx].driveLink,hasMaintLog:tools[idx].hasMaint?'Yes':'No',maintSchedule:tools[idx].maintSchedule});
+  // v2.1: now also sends Purchase Date, Price and Manual (they were left out, so edits undid themselves)
+  toSheet({action:'save',sheet:'Tools',id,timestamp:new Date(tools[idx].ts).toISOString(),category:tools[idx].cat,name:tools[idx].name,brand:tools[idx].brand,model:tools[idx].model,serial:tools[idx].serial,purchaseDate:tools[idx].date,price:tools[idx].price,location:tools[idx].location,manual:tools[idx].manual,condition:tools[idx].condition,notes:tools[idx].notes,driveLink:tools[idx].driveLink,hasMaintLog:tools[idx].hasMaint?'Yes':'No',maintSchedule:tools[idx].maintSchedule});
+  // v2.1: a maintenance note added while editing is saved to the maintenance log too
+  if(hasMaint&&maintNote) toSheet({action:'save',sheet:'Maintenance',id:genId(),toolId:id,toolName:tools[idx].name,date:today,note:maintNote});
   showStatus('✅ Tool updated!','ok'); clearAllFilters(); clearToolForm(); showSTab('tools'); renderToolList(); setTimeout(()=>{ window.scrollTo({top:0,behavior:'smooth'}); },100);
   const saveBtn=document.querySelector('#add-tool-form .btn-primary.btn-full');
   if(saveBtn){ saveBtn.textContent='💾 Save Tool'; saveBtn.onclick=saveTool; }
@@ -1726,7 +1807,7 @@ async function updateInvItem(id) {
     try {
       showStatus('⏳ Uploading photo...','');
       driveLink = await uploadToSupabaseStorage(window._pendingInvPhotoFile,'supplies');
-    } catch(e) { console.warn('Photo upload failed:', e); }
+    } catch(e) { console.warn('Photo upload failed:', e); showStatus('⚠️ Photo upload failed — nothing saved yet. Try Update again.','err',5000); return; }   // v2.1
     window._pendingInvPhotoFile = null; window._saveInvPhotoOnCreate = false;
   }
   window._pendingInvPhoto = null;
@@ -1761,7 +1842,7 @@ function updateResource(id) {
   const idx=resources.findIndex(x=>x.id===id); if(idx===-1) return;
   resources[idx]={...resources[idx],title,type:gv('r-type'),url:gv('r-url'),notes:gv('r-notes'),ideaNote:gv('r-idea-note'),projectId:gv('r-project'),toolId:gv('r-tool')};
   saveLocal();
-  toSheet({action:'save',sheet:'Resources',id,timestamp:new Date(resources[idx].ts).toISOString(),title:resources[idx].title,type:resources[idx].type,url:resources[idx].url,notes:resources[idx].notes,ideaNote:resources[idx].ideaNote,projectId:resources[idx].projectId});
+  toSheet({action:'save',sheet:'Resources',id,timestamp:new Date(resources[idx].ts).toISOString(),title:resources[idx].title,type:resources[idx].type,url:resources[idx].url,notes:resources[idx].notes,ideaNote:resources[idx].ideaNote,projectId:resources[idx].projectId,toolId:resources[idx].toolId});   // v2.1: toolId was missing
   showStatus('✅ Resource updated!','ok'); clearResForm(); showRTab('browse'); renderResList();
   const saveBtn=document.querySelector('#rsub-add .btn-primary.btn-full');
   if(saveBtn){ saveBtn.textContent='💾 Save Resource'; saveBtn.onclick=saveResource; }
@@ -1782,7 +1863,7 @@ function showTab(t) {
   document.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active'));
   $('section-'+t).classList.add('active');
   $('tab-'+t).classList.add('active');
-  if(t==='projects')  { renderToolChips(); showPTab('progress'); }
+  if(t==='projects')  { renderToolChips(); showPTab(activePTab); }   // v2.1: remember the last list
   if(t==='shop')      { renderToolList(); renderInvList(); }
   if(t==='resources') { populateProjectDropdown(); renderResList(); }
   if(t==='faq')       { renderFAQ(); }
@@ -1794,6 +1875,8 @@ function showPTab(s) {
     $('psub-'+x).style.display = x===s?'block':'none';
     if($('ptab-'+x)) $('ptab-'+x).classList.toggle('active', x===s);
   });
+  // v2.1: the search results panel hides while the Add/Edit form or Import is open
+  if((s==='add'||s==='import') && $('psub-search')) $('psub-search').style.display='none';
   // Defer all rendering until after iOS Safari has processed the display changes
   if(s==='import'){
     setTimeout(renderImportQueue, 50);
@@ -2053,7 +2136,7 @@ function renderAllPLists(){
       (p.tags||[]).some(t=>t.toLowerCase().includes(ql))
     ).slice().sort((a,b)=>{
       const order={'In Progress':0,'Planned':1,'Idea':2,'Completed':3};
-      return (order[a.status]??4)-(order[b.status]??4);
+      return ((order[a.status]??4)-(order[b.status]??4)) || ((b.ts||0)-(a.ts||0));   // v2.1: then newest first
     });
     const el=$('psub-search');
     if(!el) return;
@@ -2115,10 +2198,11 @@ function renderPList(type){
     completed: {filter:p=>p.status==='Completed',     srch:'srch-projects',  cont:'plist-completed', icon:'✅',msg:'No completed projects yet.<br>Keep building! 🪚'}
   }[type]; if(!cfg) return;
   let filtered = filterList(projects.filter(cfg.filter), cfg.srch, type);
-  // Sort planned and ideas by priority
-  if(type==='planned' || type==='ideas') {
-    filtered = filtered.slice().sort((a,b)=>(PRIORITY_ORDER[a.priority||'']??3)-(PRIORITY_ORDER[b.priority||'']??3));
-  }
+  // v2.1: sort on purpose — newest first; Planned and Ideas by priority first. Editing never moves a project.
+  const newestFirst=(a,b)=>(b.ts||0)-(a.ts||0);
+  filtered = filtered.slice().sort((type==='planned' || type==='ideas')
+    ? (a,b)=>((PRIORITY_ORDER[a.priority||'']??3)-(PRIORITY_ORDER[b.priority||'']??3)) || newestFirst(a,b)
+    : newestFirst);
   const cont=$(cfg.cont);
   if(!filtered.length){ cont.innerHTML=`<div class="empty-state"><div class="ei">${cfg.icon}</div><p>${cfg.msg}</p></div>`; void cont.offsetHeight; return; }
   // Compact view
@@ -2199,11 +2283,26 @@ function applyMove(id,status,lessons){
   saveLocal();
   toSheet({action:'save',sheet:'Projects',id:p.id,timestamp:new Date(p.ts).toISOString(),name:p.name,description:p.desc,wood:p.wood,dimensions:p.dims,status:p.status,lessons:p.lessons||'',madeFor:p.madeFor,recipient:p.recipient,driveLink:(p.driveLinks||[p.driveLink]).filter(Boolean).join(' | '),tools:p.tools,toolNotes:p.toolNotes,tags:(p.tags||[]).join(', '),notes:p.notes,priority:p.priority||'',sourceUrl:p.sourceUrl||'',nextSteps:p.nextSteps||''});
   showStatus(`✅ Moved to ${status}`,'ok'); renderAllPLists();
-  const dest = status==='In Progress'?'progress':status==='Completed'?'completed':status==='Planned'?'planned':'ideas';
-  setTimeout(()=>showPTab(dest),350);
+  // v2.1: stay on the list you're looking at (the message says where it went)
+}
+
+// v2.1: where to go back to after the Add/Edit form: the list (or search) you came from
+let projOrigin = 'progress';
+function returnToProjOrigin(){
+  const ptabAdd=$('ptab-add'); if(ptabAdd) ptabAdd.textContent='➕ Add';
+  if(projOrigin==='search' && gv('srch-projects')){
+    $('psub-add').style.display='none';
+    if($('ptab-add')) $('ptab-add').classList.remove('active');
+    renderAllPLists();
+  } else {
+    showPTab(projOrigin==='search' ? activePTab : projOrigin);
+  }
+  setTimeout(()=>window.scrollTo({top:0,behavior:'smooth'}),100);
 }
 function editProject(id){
   const p=projects.find(x=>x.id===id); if(!p) return;
+  // v2.1: remember where we came from (search results, or the list on screen)
+  if($('psub-add').style.display!=='block') projOrigin = gv('srch-projects') ? 'search' : activePTab;
   showPTab('add'); renderToolChips();
   const ptabAdd=$('ptab-add'); if(ptabAdd) ptabAdd.textContent='✏️ Edit';
   setTimeout(()=>window.scrollTo({top:0,behavior:'smooth'}),100);
@@ -2227,7 +2326,15 @@ function editProject(id){
   }
   $('p-lessons-row').style.display=p.status==='Completed'?'block':'none';
   $('p-recip-row').style.display=p.madeFor==='Other'?'block':'none';
-  selTags=[...(p.tags||[])]; selToolIds=[];
+  // v2.1: load Notes, Tool notes and Tools Used too — they used to be saved back blank
+  $('p-notes').value=p.notes||'';
+  $('p-tool-notes').value=p.toolNotes||'';
+  const usedNames=String(p.tools||'').split(',').map(s=>s.trim()).filter(Boolean);
+  selToolIds=tools.filter(t=>usedNames.includes(t.name)).map(t=>t.id);
+  projExtraTools=usedNames.filter(n=>!tools.some(t=>t.name===n));   // names with no matching tool are kept as they are
+  if(usedNames.length||p.toolNotes){ $('tool-chips-wrap').style.display='block'; $('tool-chips-toggle').textContent='− Hide Tools'; }
+  renderToolChips();
+  selTags=[...(p.tags||[])];
   document.querySelectorAll('#tech-tags .tag-chip').forEach(c=>c.classList.toggle('selected',selTags.includes(c.dataset.tag)));
   rebuildCustomTags(); if(p.driveLink) onDriveLink('p');
 }
@@ -2267,8 +2374,10 @@ async function saveProject(){
   if(gv('p-status')==='Completed'&&!gv('p-lessons')){ pendingProj=collectProj(); $('lessons-modal').style.display='flex'; return; }
   commitProj(collectProj());
 }
+let projExtraTools = [];   // v2.1: "Tools Used" names that don't match a tool in the Shop
 function collectProj(){
-  const editId=gv('p-edit-id'), toolNames=tools.filter(t=>selToolIds.includes(t.id)).map(t=>t.name).join(', ');
+  const editId=gv('p-edit-id');
+  const toolNames=[...new Set([...tools.filter(t=>selToolIds.includes(t.id)).map(t=>t.name), ...(editId?projExtraTools:[])])].join(', ');
   const status=gv('p-status');
   return { id:editId||genId(), ts:editId?(projects.find(x=>x.id===editId)?.ts||Date.now()):Date.now(), isEdit:!!editId,
     name:gv('p-name'),desc:gv('p-desc'),wood:gv('p-wood'),dims:gv('p-dims'),status,
@@ -2291,26 +2400,24 @@ function skipLessons(){
   $('lessons-modal').style.display='none'; pendingProj=null; $('modal-lessons').value='';
 }
 function commitProj(p){
-  if(p.isEdit){ const i=projects.findIndex(x=>x.id===p.id); if(i>-1) projects[i]=p; }
-  else projects.unshift(p);
+  let before=null;
+  if(p.isEdit){ const i=projects.findIndex(x=>x.id===p.id); if(i>-1){ before=projects[i]; p={...before, ...p}; projects[i]=p; } }   // v2.1: keep fields the form doesn't show (e.g. the original date)
+  else { projOrigin=activePTab; projects.unshift(p); }
   saveLocal();
   toSheet({action:'save',sheet:'Projects',id:p.id,timestamp:new Date(p.ts).toISOString(),name:p.name,description:p.desc,wood:p.wood,dimensions:p.dims,status:p.status,lessons:p.lessons,madeFor:p.madeFor,recipient:p.recipient,driveLink:(p.driveLinks||[p.driveLink]).join(' | '),tools:p.tools,toolNotes:p.toolNotes,tags:(p.tags||[]).join(', '),notes:p.notes,priority:p.priority||'',sourceUrl:p.sourceUrl||'',nextSteps:p.nextSteps||''});
-  showStatus(p.isEdit?'✅ Project updated!':'✅ Project saved!','ok');
-  clearProjForm(); renderAllPLists(); selToolIds=[]; selTags=[];
-  const ptabAddR=$('ptab-add'); if(ptabAddR) ptabAddR.textContent='➕ Add';
-  setTimeout(()=>{ showPTab(p.status==='Planned'?'planned':p.status==='In Progress'?'progress':'completed'); window.scrollTo({top:0,behavior:'smooth'}); },350);
+  // v2.1: go back to where you were; say where the project went if it's a different list
+  const elsewhere = projOrigin!=='search' && statusList(p.status)!==projOrigin;   // saved into a list you're not on
+  const verb = p.isEdit ? 'Project updated' : 'Project saved';
+  showStatus(elsewhere ? `✅ ${verb} — it's in ${p.status}` : `✅ ${verb}!`,'ok', elsewhere?3500:2800);
+  clearProjForm(); selToolIds=[]; selTags=[];
+  returnToProjOrigin();
 }
 function cancelProjEdit(){
   const editId = gv('p-edit-id');
+  if(!editId) projOrigin=activePTab;
   clearProjForm();
   selToolIds=[]; selTags=[];
-  if(editId){
-    const p=projects.find(x=>x.id===editId);
-    const dest=p?(p.status==='In Progress'?'progress':p.status==='Completed'?'completed':p.status==='Planned'?'planned':'ideas'):'progress';
-    showPTab(dest);
-  } else {
-    showPTab('progress');
-  }
+  returnToProjOrigin();   // v2.1
 }
 function clearProjForm(){
   ['p-name','p-desc','p-wood','p-dims','p-recipient','p-tool-notes','p-notes','p-lessons','p-source-url','p-next-steps'].forEach(id=>{const e=$(id);if(e)e.value='';});
@@ -2330,9 +2437,10 @@ function clearProjForm(){
   const btn  = $('tool-chips-toggle');
   if(wrap) wrap.style.display = 'none';
   if(btn)  btn.textContent = '+ Show Tools';
-  projFiles=[]; selTags=[]; 
+  projFiles=[]; selTags=[];
   // Fully reset tool selections so nothing carries over from previous entry
-  selToolIds=[];
+  selToolIds=[]; projExtraTools=[];
+  const ptabAddLbl=$('ptab-add'); if(ptabAddLbl) ptabAddLbl.textContent='➕ Add';   // v2.1: label resets on cancel too
   rebuildCustomTags(); 
   renderToolChips();
   // Reset save button in case we were editing
@@ -2533,14 +2641,15 @@ async function saveTool(){
   const hasSched=$('t-sched-toggle').checked, schedJson=gv('t-sched-json')||'';
   let maintSchedule='', maintIntervalDays=0;
   if(hasSched&&schedJson){ try{ const p=JSON.parse(schedJson); maintSchedule=schedJson; maintIntervalDays=p.interval_days||0; }catch(e){} }
-  // Upload pending scan photo if user chose to save it
+  // Upload the photo: one picked in "Tool Photo" (v2.1: this one used to be ignored), or the scan photo if the user said "Yes"
   let driveLink = gv('t-drive-link');
-  if(window._saveToolPhotoOnCreate && window._pendingToolPhoto) {
+  const photo = window._saveToolPhotoOnCreate && (window._pendingToolPhotoFile || window._pendingToolPhoto?.file);
+  if(photo) {
     try {
       showStatus('⏳ Uploading photo...','');
-      driveLink = await uploadToSupabaseStorage(window._pendingToolPhoto.file,'tools');
-    } catch(e) { console.warn('Photo upload failed:', e); }
-    window._pendingToolPhoto = null; window._saveToolPhotoOnCreate = false;
+      driveLink = await uploadToSupabaseStorage(photo,'tools');
+    } catch(e) { console.warn('Photo upload failed:', e); showStatus('⚠️ Photo upload failed — nothing saved yet. Try Save again.','err',5000); return; }
+    window._pendingToolPhoto = null; window._pendingToolPhotoFile = null; window._saveToolPhotoOnCreate = false;
   }
   const tool={id:genId(),ts:Date.now(),cat:gv('t-category'),name,brand:gv('t-brand'),model:gv('t-model'),serial:gv('t-serial'),date:gv('t-date'),price:gv('t-price'),location:loc,manual:gv('t-manual'),condition:gv('t-condition'),notes:gv('t-notes'),driveLink,hasMaint,maintLog:maintNote?[{date:new Date().toISOString().split('T')[0],note:maintNote}]:[],maintSchedule,maintIntervalDays};
   tools.push(tool); saveLocal();
@@ -2558,7 +2667,7 @@ function clearToolForm(){
   $('t-sched-text').innerHTML=''; $('t-sched-interval').textContent='';
   $('t-photo-wrap').style.display='none'; const ew=$('t-existing-photo-wrap'); if(ew){ew.style.display='none';$('t-existing-photo-prev').src='';} const uw=$('t-upload-area-wrap'); if(uw) uw.style.display='block';
   $('maint-tip-result').innerHTML=''; $('scan-status').innerHTML=''; toolFile=null;
-  window._pendingToolPhoto=null; window._saveToolPhotoOnCreate=false;
+  window._pendingToolPhoto=null; window._pendingToolPhotoFile=null; window._saveToolPhotoOnCreate=false;   // v2.1: also the picked photo
   // Always reset the save button to its original state
   const saveBtn=document.querySelector('#add-tool-form .btn-primary.btn-full');
   if(saveBtn){ saveBtn.textContent='💾 Save Tool'; saveBtn.onclick=saveTool; }
@@ -2859,7 +2968,7 @@ async function saveInvItem(){
     try {
       showStatus('⏳ Uploading photo...','');
       photoUrl = await uploadToSupabaseStorage(window._pendingInvPhotoFile,'supplies');
-    } catch(e) { console.warn('Photo upload failed:', e); }
+    } catch(e) { console.warn('Photo upload failed:', e); showStatus('⚠️ Photo upload failed — nothing saved yet. Try Save again.','err',5000); return; }   // v2.1
     window._pendingInvPhotoFile = null; window._saveInvPhotoOnCreate = false;
   }
   window._pendingInvPhoto = null;
@@ -3608,27 +3717,31 @@ renderFAQ();
 // ════════════════════════════════════════════════════════════════
 // STARTUP — sync from Supabase, with one-time auto-migration from Sheets
 // ════════════════════════════════════════════════════════════════
+// v2.1: at most one reminder a day; asks for permission only once ever; shown through the
+// service worker (Android Chrome doesn't allow `new Notification`); never throws.
 async function checkMaintNotifications(){
-  const due=tools.filter(t=>maintDueStatus(t)==='due');
-  const soon=tools.filter(t=>maintDueStatus(t)==='soon');
-  if(!due.length&&!soon.length) return;
-  if(!('Notification' in window)) return;
-  if(Notification.permission==='denied') return;
-  const send=()=>{
-    if(due.length){
-      new Notification('🔧 EG Custom Woodworking', {
-        body: due.map(t=>t.name).join(', ')+(due.length===1?' is':' are')+' overdue for maintenance',
-        icon:'/GrasseWoodshop/icon-192.png', tag:'maint-due'
-      });
-    } else if(soon.length){
-      new Notification('🔧 EG Custom Woodworking', {
-        body: soon.map(t=>t.name).join(', ')+(soon.length===1?' is':' are')+' due for maintenance soon',
-        icon:'/GrasseWoodshop/icon-192.png', tag:'maint-soon'
-      });
+  try {
+    const due=tools.filter(t=>maintDueStatus(t)==='due');
+    const soon=tools.filter(t=>maintDueStatus(t)==='soon');
+    if(!due.length&&!soon.length) return;
+    if(!('Notification' in window)) return;
+    const today=new Date().toISOString().slice(0,10);
+    if(localStorage.getItem('egcw_maint_notified')===today) return;
+    if(Notification.permission==='default' && !localStorage.getItem('egcw_notif_asked')){
+      localStorage.setItem('egcw_notif_asked','1');
+      await Notification.requestPermission();
     }
-  };
-  if(Notification.permission==='granted'){ send(); }
-  else { Notification.requestPermission().then(p=>{ if(p==='granted') send(); }); }
+    if(Notification.permission!=='granted') return;
+    const list=due.length?due:soon;
+    const body=list.map(t=>t.name).join(', ')+(list.length===1?' is':' are')+(due.length?' overdue for maintenance':' due for maintenance soon');
+    const opts={ body, icon:'/GrasseWoodshop/icon-192.png', tag:due.length?'maint-due':'maint-soon' };
+    const reg=navigator.serviceWorker ? await navigator.serviceWorker.getRegistration() : null;
+    if(reg && reg.showNotification) await reg.showNotification('🔧 EG Custom Woodworking', opts);
+    else new Notification('🔧 EG Custom Woodworking', opts);
+    localStorage.setItem('egcw_maint_notified', today);
+  } catch(e) {
+    console.warn('Maintenance reminder not shown:', e);
+  }
 }
 
 // BULK PHOTO IMPORT
