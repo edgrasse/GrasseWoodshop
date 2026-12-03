@@ -6,8 +6,9 @@
 // v13 — app v2.2 (Nov 28, 2026): review batch 2 (safe text display, smaller fixes)
 // v14 — app v2.3 (Nov 28, 2026): review batch 3 (FAQ removed → Account tab, cleanup, UI polish)
 // v15 — app v3.0 (Dec 3, 2026): Phase 2a, AI through named Worker jobs (Worker Session 10)
+// v16 — app v3.1 (Dec 3, 2026): Phase 2b, Sell tab (shop listings)
 
-const CACHE_VERSION = 'egcw-v15';
+const CACHE_VERSION = 'egcw-v16';
 const IMAGE_CACHE = 'egcw-images-v1';
 const APP_SHELL = [
   '/GrasseWoodshop/woodworking-app.html',
