@@ -936,7 +936,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 const WORKER_URL    = "https://egcw-proxy.ed-53c.workers.dev";
 const SUPABASE_URL  = "https://boousgzchnrrhrlyhday.supabase.co"; // proxied through Worker
 const STORAGE_KEY   = 'egcw_v5'; // bumped to clear duplicate data from previous builds
-const APP_VERSION   = 'v2.3';
+const APP_VERSION   = 'v3.0';   // Phase 2a: AI through named Worker jobs (needs Worker Session 10)
 
 // ════════════════════════════════════════════════════════════════
 // SHOP LOCATIONS (v2.3) — the ONE list every location dropdown is built from.
@@ -968,7 +968,7 @@ function buildLocationSelects(){
   });
 }
 buildLocationSelects();
-const APP_BUILD     = 'Nov 28, 2026';
+const APP_BUILD     = 'Dec 3, 2026';
 
 // ════════════════════════════════════════════════════════════════
 // SIGN-IN (v2.0) — every Worker call carries the login token
@@ -1447,6 +1447,23 @@ async function toSheet(p) {
 // ════════════════════════════════════════════════════════════════
 // SUPABASE STORAGE — photo upload
 // ════════════════════════════════════════════════════════════════
+// v3.0: every AI feature is a named job in the Worker; the prompts live there, not here.
+// Returns the job's result (already read from the AI's answer). Throws on failure; an error
+// the Worker reported has e.fromServer = true (vs. no connection).
+async function askAI(method, input) {
+  const res = await workerFetch(WORKER_URL + '/ai', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ method, input })
+  });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok || d.error || d.result === undefined) {
+    const why = d.error ? (typeof d.error === 'string' ? d.error : (d.error.message || JSON.stringify(d.error))) : ('no answer (status ' + res.status + ')');
+    const e = new Error(why); e.fromServer = true; throw e;
+  }
+  return d.result;
+}
+const jpeg = data => ({ data, mediaType: 'image/jpeg' });
+
 async function uploadToSupabaseStorage(file, folder='projects') {
   const b64 = await imageFileToJpegB64(file);
   const ext = 'jpg';
@@ -2468,24 +2485,7 @@ async function scanToolPhoto(ev){
     const b64 = await imageFileToJpegB64(file);
     stat.innerHTML='<span class="spinner dark"></span> Identifying tool...';
 
-    const res=await workerFetch(WORKER_URL,{
-      method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:500,
-        messages:[{role:"user",content:[
-          {type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},
-          {type:"text",text:'Identify this woodworking tool, jig, or its label sticker. Return ONLY a JSON object (no markdown, no explanation):\n{"name":"","brand":"","model":"","serial":"","category":"","notes":""}\nCategory must be one of: '+TOOL_CATS.join(', ')+'\nIf this appears to be a jig (shop-made fixture), set category to "Jigs" and describe what it does and how it is used in the "notes" field.\nIf you cannot read a field clearly, leave it as empty string.'}
-        ]}]
-      })
-    });
-
-    const d = await res.json();
-    if(d.error){ stat.textContent='⚠️ API error: '+(d.error.message||d.error); ev.target.value=''; return; }
-
-    const rawText = d.content?.[0]?.text || '{}';
-    let p = {};
-    try { p = JSON.parse(rawText.replace(/```json|```/g,'').trim()); }
-    catch(e){ stat.innerHTML='⚠️ Could not parse response. Try again.'; ev.target.value=''; return; }
+    const p = await askAI('toolScan', { image: jpeg(b64), categories: TOOL_CATS });   // v3.0
 
     let filled = 0;
     if(p.name)     { $('t-name').value     = p.name;     filled++; }
@@ -2513,25 +2513,8 @@ async function getMaintTip(){
   const name=gv('t-name'); if(!name){showStatus('⚠️ Enter a tool name first','err');return;}
   const btn=$('maint-tip-btn'); btn.disabled=true; btn.innerHTML='<span class="spinner"></span> Getting schedule...';
   try {
-    const prompt=`You are a woodworking tool maintenance expert. Generate a practical maintenance schedule for a ${gv('t-brand')?gv('t-brand')+' ':''}${name}${gv('t-model')?' ('+gv('t-model')+')':''} (${gv('t-category')}) used by an intermediate woodworker.
-
-Return ONLY valid JSON in this exact format, no markdown, no extra text:
-{"interval_days":90,"schedule_text":"• Clean sawdust from motor vents after each use\\n• Wax table surface monthly\\n• Check blade alignment every 3 months\\n• Replace blade when dull or damaged\\n• Lubricate trunnions with dry lubricant every 6 months"}
-
-interval_days should be the recommended number of days between formal service checks (typically 30–180).
-schedule_text should be concise bullet points using \\n between items. Be specific to this tool model if known.`;
-
-    const res=await workerFetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:600,messages:[{role:"user",content:prompt}]})});
-    const d=await res.json();
-    const raw=(d.content?.[0]?.text||'').trim();
-    let parsed;
-    try {
-      // Strip markdown fences and extract the first JSON object from the response
-      let clean = raw.replace(/```json\s*/gi,'').replace(/```\s*/g,'').trim();
-      const jsonMatch = clean.match(/\{[\s\S]*\}/);
-      if (jsonMatch) clean = jsonMatch[0];
-      parsed = JSON.parse(clean);
-    } catch(e){ throw new Error('AI returned unexpected format'); }
+    // v3.0: the prompt lives in the Worker (job maintSchedule)
+    const parsed = await askAI('maintSchedule', { name, brand:gv('t-brand'), model:gv('t-model'), category:gv('t-category') });
     if(!parsed.interval_days||!parsed.schedule_text) throw new Error('Incomplete AI response');
 
     // Display preview with Use This Schedule button
@@ -2544,7 +2527,7 @@ schedule_text should be concise bullet points using \\n between items. Be specif
     window._schedSuggestion = { interval_days: parseInt(parsed.interval_days,10)||0, schedule_text: String(parsed.schedule_text) };   // v2.2: kept in memory, not in the button
     $('maint-tip-result').innerHTML=html;
   } catch(e){
-    $('maint-tip-result').innerHTML='<div style="color:var(--red);font-size:13px;">⚠️ Could not get schedule. Try again.</div>';
+    $('maint-tip-result').innerHTML='<div style="color:var(--red);font-size:13px;">⚠️ Could not get schedule'+(e.fromServer?': '+esc(e.message):'')+'. Try again.</div>';   // v3.0: says why
   }
   btn.disabled=false; btn.innerHTML='🤖 Get AI Maintenance Schedule';
 }
@@ -2787,17 +2770,7 @@ async function scanInvPhoto(ev) {
   stat.innerHTML = '<span class="spinner dark"></span> Analyzing photo...';
   try {
     const b64 = await imageFileToJpegB64(file);
-    const res = await workerFetch(WORKER_URL, { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ model:'claude-sonnet-4-6', max_tokens:300,
-        messages:[{ role:'user', content:[
-          { type:'image', source:{ type:'base64', media_type:'image/jpeg', data:b64 }},
-          { type:'text', text:`Identify this workshop supply, consumable, or accessory. Return ONLY JSON:\n{"name":"","category":"","location":""}\nCategory must be one of: ${INV_CATS.join(', ')}\nLocation: only fill if you can clearly see a storage location label/tag, otherwise leave empty.\nName should be specific, e.g. "1-1/4 inch Brad Nails" or "220 Grit Sandpaper Sheets". No markdown.` }
-        ]}]
-      })
-    });
-    const d = await res.json();
-    let p = {};
-    try { p = JSON.parse(d.content?.[0]?.text?.replace(/```json|```/g,'').trim()||'{}'); } catch(e){}
+    const p = await askAI('supplyScan', { image: jpeg(b64), categories: INV_CATS });   // v3.0
     const filled = fillInvFields(p);
     if (filled > 0) {
       photoState.inv.scan = file;   // v2.3
@@ -2825,20 +2798,12 @@ function autoScanInvUrl(input) {
 async function scanInvUrl() {
   const url = $('i-scan-url').value.trim();
   if (!url) { showStatus('⚠️ Paste a product URL first','err'); return; }
+  if (!/^https?:\/\/\S+$/i.test(url)) { showStatus('⚠️ Paste the full link, starting with http','err'); return; }   // v3.0
   const stat = $('i-scan-status');
   stat.innerHTML = '<span class="spinner dark"></span> Reading product page...';
   try {
-    const res = await workerFetch(WORKER_URL, { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ model:'claude-sonnet-4-6', max_tokens:400,
-        tools:[{ type:'web_search_20250305', name:'web_search' }],
-        messages:[{ role:'user', content:`Look up this product URL and identify what it is as a woodworking shop supply or consumable: ${url}\n\nReturn ONLY a JSON object (no markdown):\n{"name":"","category":""}\nCategory must be one of: ${INV_CATS.join(', ')}\nName should be specific with size/spec if available, e.g. "1-1/4 inch Brad Nails 1000-pack" or "220 Grit Sandpaper Sheets 50-pack".` }]
-      })
-    });
-    const d = await res.json();
-    // Extract text from response (may include tool_use blocks)
-    const textBlock = d.content?.find(c => c.type === 'text');
-    let p = {};
-    try { p = JSON.parse(textBlock?.text?.replace(/```json|```/g,'').trim()||'{}'); } catch(e){}
+    // v3.0: the Worker searches the web and reads the answer (it was reading the wrong part before)
+    const p = await askAI('supplyLookup', { url, categories: INV_CATS });
     const filled = fillInvFields(p);
     if (filled > 0) {
       stat.innerHTML = `✅ ${filled} field${filled>1?'s':''} filled from URL — review below.`;
@@ -3035,8 +3000,7 @@ async function bulkScanSingle(file, loc){
   $('bulk-results').prepend(el);
   try {
     const b64=await imageFileToJpegB64(file);
-    const res=await workerFetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:400,messages:[{role:"user",content:[{type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},{type:"text",text:'Identify this woodworking tool. ONLY JSON:\n{"name":"","brand":"","model":"","serial":"","category":"","condition":""}\nCategory: '+TOOL_CATS.join('/')+'\nCondition: '+TOOL_CONDITIONS.join('/')}]}]})});
-    const d=await res.json(), p=JSON.parse(d.content?.[0]?.text?.replace(/```json|```/g,'').trim()||'{}');
+    const p=await askAI('bulkToolScan', { image: jpeg(b64), categories: TOOL_CATS, conditions: TOOL_CONDITIONS });   // v3.0
     _bulkScans[eid]={ p, loc, file };
     el.innerHTML=`<img src="${dataUrl}" style="width:100%;max-height:110px;object-fit:cover;border-radius:7px;margin-bottom:8px;">
       <div style="font-weight:600;font-size:14px;margin-bottom:3px;">${esc(p.name||'Unknown Tool')}</div>
@@ -3055,13 +3019,7 @@ async function bulkScanSet(file, loc){
   $('bulk-results').prepend(el);
   try {
     const b64=await imageFileToJpegB64(file);
-    const res=await workerFetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1000,messages:[{role:"user",content:[
-      {type:"image",source:{type:"base64",media_type:"image/jpeg",data:b64}},
-      {type:"text",text:`You are looking at a photo of multiple woodworking tools or a tool set. Identify every individual item you can see. Return ONLY a JSON array (no markdown):\n[{"name":"","brand":"","category":"","condition":""},...]\nCategory: ${TOOL_CATS.join('/')}\nCondition: ${TOOL_CONDITIONS.join('/')}\nFor sets like drill bits or chisels, list each size/type individually if visible, or as a set if sizes are not clear.\nReturn ONLY the JSON array.`}
-    ]}]})});
-    const d=await res.json();
-    let items=[];
-    try{ items=JSON.parse(d.content?.[0]?.text?.replace(/```json|```/g,'').trim()||'[]'); }catch(e){}
+    const items=await askAI('toolSetScan', { image: jpeg(b64), categories: TOOL_CATS, conditions: TOOL_CONDITIONS });   // v3.0
     if(!Array.isArray(items)||!items.length){ el.innerHTML=`<div style="font-size:13px;color:var(--red);">⚠️ Could not identify items. Try a clearer photo. ${dismissBtn(eid)}</div>`; return; }
     _bulkScans[eid]={ items, loc, file };
     const rows=items.map((item,i)=>`
@@ -3271,7 +3229,8 @@ async function startWorkMode(){
   await _doSend('[WORK_MODE_START]\n'+plans, null, null);
 }
 
-function buildSystemPrompt(){
+// v3.0: the Advisor's view of the shop. The wording around it lives in the Worker (job advisor).
+function buildShopSummary(){
   const nonJigTools=tools.filter(t=>t.cat!=='Jigs');
   const toolSum=nonJigTools.length
     ? nonJigTools.map(t=>`${t.name}${t.brand?' ('+t.brand+')':''}${t.location?' @ '+t.location:''}${t.notes?' — '+t.notes:''}`).join(', ')
@@ -3294,39 +3253,7 @@ function buildSystemPrompt(){
     ? dueToolsList.map(t=>{ const s=maintDueStatus(t); return t.name+' — '+(s==='due'?'OVERDUE':'due soon'); }).join(', ')
     : 'All tools up to date';
 
-  let sys=`You are an expert woodworking advisor for Ed Grasse of EG Custom Woodworking, an intermediate woodworker.
-
-TOOL INVENTORY (ONLY suggest these tools):
-${toolSum}
-
-JIGS (custom shop-made fixtures — recommend these when applicable):
-${jigsText}
-
-SUPPLIES & CONSUMABLES:
-${supSum}
-
-PROJECT HISTORY:
-${projSum}
-
-SAVED RESOURCES (reference these when relevant):
-${resSum}
-
-MAINTENANCE STATUS:
-${maintSum}
-
-SKILL LEVEL: Intermediate — understands joinery, reads plans, operates shop tools safely.
-Be practical, specific, concise. Use bullet points for steps.`;
-
-  if(workMode){
-    sys+=`
-
-WORK MODE ACTIVE: You are guiding Ed step-by-step through a project.
-- First response: list ALL steps numbered, then walk through Step 1 in full detail.
-- When Ed says "done", "next", "ok", or "ready": advance to the next step.
-- If Ed asks a question mid-step: answer it fully, then remind him where he is and what's next.
-- Track the current step number through the conversation.`;
-  }
-  return sys;
+  return { tools:toolSum, jigs:jigsText, supplies:supSum, projects:projSum, resources:resSum, maintenance:maintSum };
 }
 
 function chatAppend(role,text,hasPhoto=false){
@@ -3358,24 +3285,18 @@ async function _doSend(msg, b64, mime){
   while(chatHistory.length && chatHistory[0].role!=='user') chatHistory.shift();   // must start with a question
 
   try {
-    const res=await workerFetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({model:"claude-sonnet-4-6",max_tokens:1200,system:buildSystemPrompt(),messages:chatHistory})});
-    const d=await res.json().catch(()=>({}));
+    // v3.0: named job; the Worker builds the prompt from the shop summary
+    const reply=String(await askAI('advisor', { messages:chatHistory, shop:buildShopSummary(), workMode:!!workMode })).trim();
     $('ld')?.remove();
-    const reply=(d.content||[]).filter(c=>c.type==='text').map(c=>c.text).join('\n').trim();
-    if(!res.ok || d.error || !reply){
-      // v2.2: say what actually went wrong, and forget the failed question so the next one works
-      chatHistory.pop();
-      const why = d.error ? (d.error.message || (typeof d.error==='string'?d.error:JSON.stringify(d.error))) : ('no answer (status '+res.status+')');
-      chatAppend('ai','⚠️ The Advisor could not answer: '+why);
-    } else {
-      chatHistory.push({role:"assistant",content:[{type:"text",text:reply}]});
-      if(chatHistory.length>40) chatHistory=chatHistory.slice(-40);
-      chatAppend('ai',reply);
-    }
+    chatHistory.push({role:"assistant",content:[{type:"text",text:reply}]});
+    if(chatHistory.length>40) chatHistory=chatHistory.slice(-40);
+    chatAppend('ai',reply);
   } catch(e){
+    // say what actually went wrong, and forget the failed question so the next one works
     $('ld')?.remove(); chatHistory.pop();
-    chatAppend('ai', e.message==='Not signed in' ? '⚠️ Please sign in again, then resend your question.' : '⚠️ Could not reach the Advisor — check your internet connection and try again.');
+    chatAppend('ai', e.fromServer ? '⚠️ The Advisor could not answer: '+e.message
+      : e.message==='Not signed in' ? '⚠️ Please sign in again, then resend your question.'
+      : '⚠️ Could not reach the Advisor — check your internet connection and try again.');
   }
   $('send-btn').disabled=false; clearChatPhoto();
 }
