@@ -669,7 +669,10 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
       <div class="card">
         <div class="card-title" id="c-form-title">🗂️ Collection</div>
         <div class="form-row" id="c-name-row"><label>Name</label><input type="text" id="c-name" maxlength="80"></div>
-        <div class="form-row"><label>Intro for the store page</label><textarea id="c-desc" maxlength="2000" style="min-height:90px;" placeholder="A sentence or two shown at the top of the page"></textarea></div>
+        <div class="form-row"><label>Intro for the store page</label><textarea id="c-desc" maxlength="2000" style="min-height:90px;" placeholder="A sentence or two shown at the top of the page"></textarea>
+          <button class="btn btn-purple btn-sm" id="c-ai-btn" style="margin-top:6px;" onclick="aiCollectionIntro()">🤖 Write intro</button>
+          <span style="font-size:11px;color:var(--muted);margin-left:6px;">Drafted from the listings in it — edit before saving.</span>
+        </div>
         <div class="form-row"><label>Cover photo</label><div id="c-cover" style="display:flex;flex-wrap:wrap;gap:6px;"></div></div>
         <div class="form-row"><label>Listings in it</label><div id="c-listings" style="font-size:12.5px;"></div></div>
         <div style="display:flex;gap:8px;">
@@ -1194,8 +1197,8 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
     <h2>EG Custom Woodworking</h2>
     <div class="signin-sub">Workshop Assistant</div>
     <form class="card" id="signin-form" onsubmit="event.preventDefault(); doSignIn();">
-      <div class="form-row"><label for="signin-email">Email</label><input type="email" id="signin-email" autocomplete="username" required></div>
-      <div class="form-row"><label for="signin-password">Password</label><input type="password" id="signin-password" autocomplete="current-password" required></div>
+      <div class="form-row"><label for="signin-email">Email</label><input type="email" id="signin-email" name="username" autocomplete="username" required></div>
+      <div class="form-row"><label for="signin-password">Password</label><input type="password" id="signin-password" name="password" autocomplete="current-password" required></div>
       <div class="signin-err" id="signin-err"></div>
       <button type="submit" class="btn btn-primary btn-full" id="signin-btn">Sign in</button>
     </form>
@@ -1212,7 +1215,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 const WORKER_URL    = "https://egcw-proxy.ed-53c.workers.dev";
 const SUPABASE_URL  = "https://boousgzchnrrhrlyhday.supabase.co"; // proxied through Worker
 const STORAGE_KEY   = 'egcw_v5'; // bumped to clear duplicate data from previous builds
-const APP_VERSION   = 'v3.5';   // Phase 2f: store model (availability, versions, collections). Needs Worker Session 13 + EGCW_4_StoreModel.sql
+const APP_VERSION   = 'v3.5.2';   // Phase 2f: store model (availability, versions, collections). Needs Worker Session 13 + EGCW_4_StoreModel.sql
 
 // ════════════════════════════════════════════════════════════════
 // SHOP LOCATIONS (v2.3) — the ONE list every location dropdown is built from.
@@ -1289,8 +1292,11 @@ async function doSignIn() {
     if (!res.ok || !data.access_token) { err.textContent = data.error || ('Sign-in failed (' + res.status + ')'); return; }
     setAuth(data);
     localStorage.setItem('egcw_last_email', JSON.stringify(email));
-    document.getElementById('signin-password').value = '';
+    // v3.5.1: close the sign-in screen while the password is still filled in — Safari on iPhone
+    // decides whether to offer "Save password" when the form disappears, so clearing it first
+    // meant it never asked. Clear it a moment later.
     hideSignIn();
+    setTimeout(() => { document.getElementById('signin-password').value = ''; }, 2000);
     startupSync();
   } catch (e) {
     err.textContent = 'Could not reach the server. Check your internet connection.';
@@ -1821,7 +1827,7 @@ function renderAll() {
   showPTab(activePTab);
   if($('lsub-form').style.display!=='block') renderListings();   // v3.1
   if($('osub-form').style.display!=='block') renderOrders(); else renderOrderCounts();   // v3.3
-  if(activeSellMode==='collections' && $('csub-form').style.display!=='block') renderCollectionsView();   // v3.5
+  if(activeSellMode==='collections'){ if($('csub-form').style.display!=='block') renderCollectionsView(); else fillCollectionFormListings(); }   // v3.5 / v3.5.2
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -4230,15 +4236,22 @@ function openCollectionForm(c, isCategory){
   $('c-name').value=c.name; $('c-name').disabled=!!isCategory; $('c-name-row').style.display=isCategory?'none':'block';
   $('c-desc').value=c.description||'';
   $('c-delete-btn').style.display=isCategory?'none':'inline-block';
-  // cover photo: main photos of the listings in it
-  const ls=listings.filter(l=>l.status!=='archived' && (isCategory ? l.category===c.name : (l.collections||[]).includes(c.id)));
-  const photos=[...new Set(ls.map(l=>(l.photos||[])[0]).filter(Boolean))].map(safeUrl).filter(Boolean);
-  $('c-cover').innerHTML=photos.length?photos.map(u=>`<img src="${esc(u)}" onclick="$('c-cover').dataset.sel=${jsArg(u)};[...$('c-cover').children].forEach(i=>i.style.outline='');this.style.outline='3px solid var(--accent)'" style="width:64px;height:64px;object-fit:cover;border-radius:6px;cursor:pointer;${u===c.photo?'outline:3px solid var(--accent);':''}">`).join('')
-    :'<div style="font-size:12px;color:var(--muted);">Photos appear here once listings with photos are in it.</div>';
   $('c-cover').dataset.sel=c.photo||'';
-  $('c-listings').innerHTML=ls.length?ls.map(l=>esc(l.title)).join(' · '):'<span style="color:var(--muted);">No listings yet — add them from each listing\'s form.</span>';
-  $('csub-list').style.display='none'; $('csub-form').style.display='block';
   $('c-form-title').dataset.kind = isCategory ? 'category' : 'collection';
+  $('c-form-title').dataset.name = c.name;
+  fillCollectionFormListings();
+  $('csub-list').style.display='none'; $('csub-form').style.display='block';
+}
+// v3.5.2: the listings in it (and the cover choices) are worked out fresh each time — also when
+// you come back to an open form after adding listings to it elsewhere. What you typed is kept.
+function fillCollectionFormListings(){
+  const isCategory=$('c-form-title').dataset.kind==='category';
+  const name=$('c-form-title').dataset.name||'', id=editingCollectionId, sel=$('c-cover').dataset.sel||'';
+  const ls=listings.filter(l=>l.status!=='archived' && (isCategory ? l.category===name : !!id && (l.collections||[]).includes(id)));
+  const photos=[...new Set(ls.map(l=>(l.photos||[])[0]).filter(Boolean))].map(safeUrl).filter(Boolean);
+  $('c-cover').innerHTML=photos.length?photos.map(u=>`<img src="${esc(u)}" onclick="$('c-cover').dataset.sel=${jsArg(u)};[...$('c-cover').children].forEach(i=>i.style.outline='');this.style.outline='3px solid var(--accent)'" style="width:64px;height:64px;object-fit:cover;border-radius:6px;cursor:pointer;${u===sel?'outline:3px solid var(--accent);':''}">`).join('')
+    :'<div style="font-size:12px;color:var(--muted);">Photos appear here once listings with photos are in it.</div>';
+  $('c-listings').innerHTML=ls.length?ls.map(l=>esc(l.title)).join(' · '):'<span style="color:var(--muted);">No listings yet — add them from each listing\'s form.</span>';
 }
 function editCollection(id){ const c=collections.find(x=>x.id===id); if(c) openCollectionForm(c,false); }
 function editCategoryPage(name){
@@ -4257,6 +4270,28 @@ function saveCollection(){
   saveLocal(); saveCollectionRecord(c);
   showStatus('✅ Saved','ok');
   cancelCollection();
+}
+// v3.5.2: AI drafts the intro from the listings on the page (Worker job collectionIntro)
+async function aiCollectionIntro(){
+  const btn=$('c-ai-btn'); if(!btn || btn.disabled) return;
+  const isCat=$('c-form-title').dataset.kind==='category';
+  const c=collections.find(x=>x.id===editingCollectionId);
+  const name=isCat ? $('c-form-title').textContent.replace('📁 Category page: ','') : gv('c-name');
+  if(!name){ showStatus('⚠️ Add a name first','err'); return; }
+  const ls=listings.filter(l=>l.status!=='archived' && (isCat ? l.category===name : c && (l.collections||[]).includes(c.id)));
+  const lines=ls.slice(0,60).map(l=>[l.title, l.category||'', (l.description||'').replace(/\s+/g,' ').slice(0,90)].filter(Boolean).join(' | ').slice(0,200));
+  const current=$('c-desc').value.trim();
+  btn.disabled=true; btn.textContent='⏳ Writing…';
+  try{
+    const r=await askAI('collectionIntro', { kind:isCat?'category':'collection', name:name.slice(0,80), listings:lines, current:current.slice(0,2000) });
+    const text=String((r&&r.description)||'').trim().slice(0,2000);
+    if(!text){ showStatus('⚠️ The AI gave no intro — try again','err',4000); return; }
+    if(current && !confirm('Replace your intro with this?\n\n'+text)) return;
+    $('c-desc').value=text;
+    showStatus('✅ Intro drafted — edit it if you like, then Save','ok',4000);
+  } catch(e){
+    showStatus('⚠️ '+(e.fromServer?'The AI could not finish: '+e.message:'Could not reach the AI — check your connection'),'err',5000);
+  } finally { btn.disabled=false; btn.textContent='🤖 Write intro'; }
 }
 function deleteCollection(){
   const c=collections.find(x=>x.id===editingCollectionId); if(!c) return;
@@ -4341,7 +4376,7 @@ function showSellMode(mode){
     $('sell-'+m).style.display = mode===m ? 'block' : 'none';
     $('sellmode-'+m).className='btn btn-sm '+(mode===m?'btn-primary':'btn-secondary');
   });
-  if(mode==='collections' && $('csub-form').style.display!=='block') renderCollectionsView();
+  if(mode==='collections'){ if($('csub-form').style.display!=='block') renderCollectionsView(); else fillCollectionFormListings(); }   // v3.5.2: an open form refreshes its listings
   if(mode==='orders' && $('osub-form').style.display!=='block') renderOrders();
   if(mode==='listings' && $('lsub-form').style.display!=='block') renderListings();
 }

@@ -11,8 +11,10 @@
 // v18 — app v3.3 (Dec 3, 2026): Phase 2d, quotes & orders
 // v19 — app v3.4 (Dec 3, 2026): Phase 2e, computer layout + unused-photo cleanup (Worker Session 12)
 // v20 — app v3.5 (Dec 4, 2026): Phase 2f, store model: availability, versions, collections (Worker Session 13)
+// v21 — app v3.5.1 (Dec 4, 2026): iPhone offers to save the sign-in password
+// v22 — app v3.5.2 (Dec 4, 2026): AI intro for collections; an open collection form refreshes its listings
 
-const CACHE_VERSION = 'egcw-v20';
+const CACHE_VERSION = 'egcw-v22';
 const IMAGE_CACHE = 'egcw-images-v1';
 const APP_SHELL = [
   '/GrasseWoodshop/woodworking-app.html',
