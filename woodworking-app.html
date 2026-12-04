@@ -527,6 +527,14 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
   <div id="lsub-form" style="display:none;">
     <div class="card">
       <div class="card-title" id="l-form-title">➕ New listing</div>
+      <!-- v3.2: AI listing helper -->
+      <div id="l-ai-box" style="background:#F4EEF9;border:1px solid #D9C8EC;border-radius:10px;padding:10px;margin-bottom:12px;">
+        <div style="font-size:13px;font-weight:700;color:var(--purple);margin-bottom:6px;">🤖 AI listing helper</div>
+        <div class="form-row" style="margin-bottom:6px;"><textarea id="l-ai-notes" style="min-height:60px;" placeholder="A few notes for the AI: wood, size, finish, what's special about it. Short is fine."></textarea></div>
+        <button class="btn btn-purple btn-sm" id="l-ai-btn" onclick="aiDraftListing(false)">🤖 Write description &amp; suggest price</button>
+        <div style="font-size:11px;color:var(--muted);margin-top:5px;">Looks at up to 3 photos, the linked project and your past prices, and checks similar handmade pieces online. Takes up to a minute.</div>
+        <div id="l-ai-result"></div>
+      </div>
       <div class="form-row"><label>What kind of listing?</label>
         <select id="l-kind" onchange="onListingKindChg()">
           <option value="one_of_a_kind">🪵 One-of-a-kind piece (sold once)</option>
@@ -1042,7 +1050,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 const WORKER_URL    = "https://egcw-proxy.ed-53c.workers.dev";
 const SUPABASE_URL  = "https://boousgzchnrrhrlyhday.supabase.co"; // proxied through Worker
 const STORAGE_KEY   = 'egcw_v5'; // bumped to clear duplicate data from previous builds
-const APP_VERSION   = 'v3.1';   // Phase 2b: Sell tab (shop listings). Needs Worker Session 10 + EGCW_3_Shop.sql
+const APP_VERSION   = 'v3.2';   // Phase 2c: AI listing helper. Needs Worker Session 11
 
 // ════════════════════════════════════════════════════════════════
 // SHOP LOCATIONS (v2.3) — the ONE list every location dropdown is built from.
@@ -1695,6 +1703,7 @@ function menuItemsFor(id, type) {
       if(p.status==='In Progress') items.push({ icon:'✅', label:'Mark Complete',        action:`moveProject(${jsArg(id)},'Completed')` });
       if(p.status!=='Idea')        items.push({ icon:'💡', label:'Move to Ideas',        action:`moveProject(${jsArg(id)},'Idea')` });
       items.push({ icon:'🏷️', label:'List in shop', action:`listFromProject(${jsArg(id)})` });   // v3.1
+      items.push({ icon:'🤖', label:'AI listing',   action:`aiListFromProject(${jsArg(id)})` });   // v3.2
     }
   }
   if(type==='listing'){   // v3.1
@@ -2313,7 +2322,7 @@ function projectCard(p, type){
     ? `<button class="btn btn-green btn-sm" onclick="event.stopPropagation();moveProject(${id},'In Progress')">▶ Start Project</button>${editBtn}`
     : type==='progress'
     ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();moveProject(${id},'Completed')">✅ Mark Complete</button>${editBtn}`
-    : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();listFromProject(${id})">${listings.some(l=>l.projectId===p.id&&l.status!=='archived')?'🏷️ View listing':'🏷️ List in shop'}</button>${editBtn}`;   // v3.1
+    : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();listFromProject(${id})">${listings.some(l=>l.projectId===p.id&&l.status!=='archived')?'🏷️ View listing':'🏷️ List in shop'}</button><button class="btn btn-purple btn-sm" onclick="event.stopPropagation();aiListFromProject(${id})">🤖 AI listing</button>${editBtn}`;   // v3.1 / v3.2
   const src=safeUrl(p.sourceUrl);
   let photos='';
   if(allLinks.length){
@@ -3676,6 +3685,7 @@ function openListingForm(l){
   fillListingProjects(l.projectId||'');
   $('l-form-title').dataset.createdAt = l.createdAt||'';
   $('l-form-title').dataset.soldAt = l.soldAt||'';
+  $('l-ai-notes').value=''; $('l-ai-result').innerHTML=''; lastAIDraft=null;   // v3.2
   onListingKindChg(); onListingStatusChg(); renderListingOpts(); renderListingPhotos(); renderListingProjPhotos();
   $('lsub-list').style.display='none'; $('lsub-form').style.display='block';
   window.scrollTo(0,0);
@@ -3792,6 +3802,101 @@ function saveListing(){
   renderAllPLists();   // the project card's "List in shop" / "View listing" button
   showStatus((idx>=0?'✅ Listing updated':'✅ Listing saved')+(status!==activeLTab?' — it\'s in '+LISTING_STATUS[status]:''),'ok');
   showLTab(status);
+}
+
+
+// ── v3.2: AI listing helper — writes the title and description, suggests a price.
+// The Worker's listingDraft job looks at up to 3 photos, the linked project, your notes and
+// your own past prices, and searches for similar handmade pieces. You review before saving.
+let lastAIDraft = null;
+const SHOP_PHOTO_PREFIX = SUPABASE_URL + '/storage/v1/object/public/workshop-photos/';
+function listingPriceHistory(excludeId){
+  return listings
+    .filter(l => l.id!==excludeId && (l.soldPrice!=null || (l.price!=null && l.status!=='draft')))
+    .sort((a,b) => (Date.parse(b.soldAt||b.createdAt||'')||0) - (Date.parse(a.soldAt||a.createdAt||'')||0))
+    .slice(0,40)
+    .map(l => [l.title, l.category||'no category', LISTING_KINDS[l.kind].label.toLowerCase(),
+      l.soldPrice!=null ? 'sold $'+l.soldPrice+(l.soldAt?' on '+String(l.soldAt).slice(0,10):'') : (l.priceIsFrom?'listed from $':'listed at $')+l.price
+    ].join(' | ').slice(0,200));
+}
+function projectSummaryForAI(p){
+  return [p.name, p.desc, p.wood&&('wood: '+p.wood), p.dims&&('size: '+p.dims), (p.tags||[]).length&&('tags: '+p.tags.join(', ')), p.lessons&&('notes: '+p.lessons)]
+    .filter(Boolean).join('; ').slice(0,4000);
+}
+function optionsSummaryForAI(){
+  return listingOpts.filter(o=>o&&String(o.name||'').trim())
+    .map(o=>String(o.name).trim()+': '+(o.choices||[]).filter(c=>String(c.label||'').trim()).map(c=>String(c.label).trim()+(Number(c.add)>0?' (+$'+Number(c.add)+')':'')).join(', '))
+    .join('; ').slice(0,1000);
+}
+async function aiDraftListing(autoApply){
+  const btn=$('l-ai-btn'); if(!btn || btn.disabled) return;
+  const p=projects.find(x=>x.id===$('l-project').value);
+  const cat=$('l-category').value==='__new' ? '' : $('l-category').value;
+  const input={
+    kind:$('l-kind').value, title:gv('l-title').slice(0,200), category:cat.slice(0,80),
+    notes:$('l-ai-notes').value.trim().slice(0,4000), project:p?projectSummaryForAI(p):'',
+    materials:gv('l-mat-note').slice(0,500), options:$('l-kind').value==='one_of_a_kind'?'':optionsSummaryForAI(),
+    categories:allListingCats().slice(0,40),
+    photos:listingPhotos.filter(u=>typeof u==='string' && u.startsWith(SHOP_PHOTO_PREFIX) && !/[?#]/.test(u)).slice(0,3),
+    history:listingPriceHistory(editingListingId)
+  };
+  if(!input.title && !input.notes && !input.project){ showStatus('⚠️ Add a title or a few notes for the AI first','err'); $('l-ai-notes').focus(); return; }
+  btn.disabled=true; btn.textContent='⏳ Writing… (up to a minute)';
+  $('l-ai-result').innerHTML='';
+  try {
+    lastAIDraft=cleanAIDraft(await askAI('listingDraft', input), input.categories);
+    if(autoApply) applyAIDraft('all', true);
+    renderAIDraft(autoApply);
+  } catch(e){
+    $('l-ai-result').innerHTML=`<div style="color:var(--red);font-size:12.5px;margin-top:8px;">⚠️ ${e.fromServer?'The AI could not finish: '+esc(e.message):e.message==='Not signed in'?'Please sign in again, then try once more.':'Could not reach the AI — check your connection and try again.'}</div>`;
+  } finally {
+    btn.disabled=false; btn.innerHTML='🤖 Write description &amp; suggest price';
+  }
+}
+function cleanAIDraft(r, cats){
+  r = r && typeof r==='object' ? r : {};
+  const n=v=>{ const x=Math.round(Number(v)); return isFinite(x)&&x>0 ? x : null; };
+  const str=(v,max)=>String(v==null?'':v).trim().slice(0,max);
+  let low=n(r.price_low), high=n(r.price_high);
+  if(low&&high&&low>high) [low,high]=[high,low];
+  const c=str(r.category,80).toLowerCase();
+  return {
+    title:str(r.title,120), description:str(r.description,4000), category:(cats||[]).find(x=>x.toLowerCase()===c)||'',
+    price:n(r.price_suggested), low, high, reasoning:str(r.reasoning,800),
+    comparables:(Array.isArray(r.comparables)?r.comparables:[]).slice(0,5)
+      .map(x=>({ item:str(x&&x.item,120), price:n(x&&x.price), where:str(x&&x.where,60) })).filter(x=>x.item)
+  };
+}
+function applyAIDraft(what, quiet){
+  const d=lastAIDraft; if(!d) return;
+  if((what==='all'||what==='title') && d.title) $('l-title').value=d.title;
+  if((what==='all'||what==='description') && d.description) $('l-desc').value=d.description;
+  if((what==='all'||what==='category') && d.category) fillListingCatSelect(d.category);
+  if((what==='all'||what==='price') && d.price) $('l-price').value=d.price;
+  if(!quiet) showStatus(what==='all'?'✅ Filled in — read it over before saving':'✅ Used the AI '+what,'ok');
+}
+function renderAIDraft(applied){
+  const d=lastAIDraft, el=$('l-ai-result'); if(!d||!el) return;
+  const useBtn=(w,label)=>`<button class="btn btn-secondary btn-sm" onclick="applyAIDraft('${w}')">${label}</button>`;
+  el.innerHTML=`<div style="margin-top:10px;background:white;border:1px solid #D9C8EC;border-radius:8px;padding:10px;font-size:12.5px;line-height:1.45;">
+    ${applied?'<div style="font-weight:700;color:var(--green);margin-bottom:6px;">✅ Filled in below — read it over and change anything before saving.</div>':''}
+    ${d.title?`<div><b>Title:</b> ${esc(d.title)}</div>`:''}
+    ${d.category?`<div><b>Category:</b> ${esc(d.category)}</div>`:''}
+    ${d.price?`<div style="margin-top:4px;"><b>Suggested price:</b> ${esc(fmtMoney(d.price))}${d.low&&d.high?` <span style="color:var(--muted);">(range ${esc(fmtMoney(d.low))}–${esc(fmtMoney(d.high))})</span>`:''}</div>`:''}
+    ${d.reasoning?`<div style="color:var(--charcoal);margin-top:2px;">${esc(d.reasoning)}</div>`:''}
+    ${d.comparables.length?`<div style="margin-top:6px;"><b>Similar pieces:</b><ul style="margin:4px 0 0 18px;padding:0;">${d.comparables.map(c=>`<li>${esc(c.item)}${c.price?' — '+esc(fmtMoney(c.price)):''}${c.where?' ('+esc(c.where)+')':''}</li>`).join('')}</ul></div>`:''}
+    ${d.description?`<details style="margin-top:6px;"${applied?'':' open'}><summary style="cursor:pointer;font-weight:600;">Description</summary><div style="white-space:pre-wrap;margin-top:4px;">${esc(d.description)}</div></details>`:''}
+    ${applied?'':`<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;"><button class="btn btn-purple btn-sm" onclick="applyAIDraft('all');renderAIDraft(true)">✅ Use all</button>${useBtn('title','Use title')}${useBtn('description','Use description')}${useBtn('price','Use price')}</div>`}
+  </div>`;
+}
+// One tap from a completed project: a new draft is filled in for you; an existing listing
+// opens with the suggestions shown (nothing you wrote is replaced until you tap "Use").
+async function aiListFromProject(pid){
+  const p=projects.find(x=>x.id===pid); if(!p) return;
+  const existing=listings.find(l=>l.projectId===pid && l.status!=='archived');
+  listFromProject(pid);
+  if(!existing){ $('l-ai-notes').value=(p.desc||'').slice(0,4000); $('l-desc').value=''; }
+  await aiDraftListing(!existing);
 }
 
 // Version label (v2.0: fixed label instead of the file's last-modified date)
