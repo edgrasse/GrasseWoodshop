@@ -66,7 +66,7 @@ body { font-family:'DM Sans',sans-serif; background:var(--cream); color:var(--te
 /* FORMS */
 .form-row { margin-bottom:11px; }
 .form-row label { display:block; font-size:11px; font-weight:600; color:var(--charcoal); text-transform:uppercase; letter-spacing:0.6px; margin-bottom:4px; }
-input[type="text"],input[type="date"],input[type="number"],input[type="url"],select,textarea {
+input[type="text"],input[type="date"],input[type="number"],input[type="url"],input[type="email"],input[type="tel"],select,textarea {   /* v3.3: + email, tel */
   width:100%; padding:10px 12px; border:1.5px solid var(--border); border-radius:var(--radius);
   font-family:'DM Sans',sans-serif; font-size:14px; color:var(--text); background:var(--cream);
   transition:border-color 0.2s; -webkit-appearance:none; appearance:none;
@@ -506,6 +506,12 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 <!-- ═══════════════════════ SELL (v3.1: shop listings) ═══════════════════════ -->
 <div class="section" id="section-sell">
   <div id="sync-banner-sell"></div>
+  <!-- v3.3: Listings / Orders switch -->
+  <div style="display:flex;gap:6px;margin-bottom:10px;">
+    <button class="btn btn-sm" id="sellmode-listings" onclick="showSellMode('listings')" style="flex:1;">🏷️ Listings</button>
+    <button class="btn btn-sm" id="sellmode-orders"   onclick="showSellMode('orders')"   style="flex:1;">📋 Orders <span id="ocount-open"></span></button>
+  </div>
+  <div id="sell-listings">
   <div class="sub-tabs">
     <button class="sub-tab active" onclick="showLTab('draft')"    id="ltab-draft">📝 Drafts <span id="lcount-draft"></span></button>
     <button class="sub-tab"        onclick="showLTab('ready')"    id="ltab-ready">🏷️ Ready <span id="lcount-ready"></span></button>
@@ -610,6 +616,86 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
       <div style="display:flex;gap:8px;">
         <button class="btn btn-primary" style="flex:2;" id="l-save-btn" onclick="saveListing()">💾 Save listing</button>
         <button class="btn btn-secondary" style="flex:1;" onclick="cancelListing()">Cancel</button>
+      </div>
+    </div>
+  </div>
+  </div><!-- /sell-listings -->
+
+  <!-- ═══ ORDERS (v3.3) ═══ -->
+  <div id="sell-orders" style="display:none;">
+    <div class="sub-tabs">
+      <button class="sub-tab active" onclick="showOTab('quotes')"    id="otab-quotes">💬 Quotes <span id="ocount-quotes"></span></button>
+      <button class="sub-tab"        onclick="showOTab('active')"    id="otab-active">🔨 Active <span id="ocount-active"></span></button>
+      <button class="sub-tab"        onclick="showOTab('done')"      id="otab-done">✅ Done <span id="ocount-done"></span></button>
+      <button class="sub-tab"        onclick="showOTab('cancelled')" id="otab-cancelled">✖️ Cancelled <span id="ocount-cancelled"></span></button>
+    </div>
+
+    <div id="osub-list">
+      <div style="display:flex;gap:6px;margin-bottom:10px;">
+        <button class="btn btn-primary btn-sm" onclick="newOrder()">➕ New quote / order</button>
+      </div>
+      <div class="search-bar"><span class="search-icon">🔍</span><input type="text" id="srch-orders" placeholder="Search customer, item, notes..." oninput="renderOrders()"></div>
+      <div id="order-list"></div>
+    </div>
+
+    <div id="osub-form" style="display:none;">
+      <div class="card">
+        <div class="card-title" id="o-form-title">➕ New quote</div>
+
+        <div class="form-row"><label>Customer name *</label><input type="text" id="o-name" maxlength="100" placeholder="e.g. Pat Smith"></div>
+        <div style="display:flex;gap:8px;">
+          <div class="form-row" style="flex:1;"><label>Email</label><input type="email" id="o-email" maxlength="120" inputmode="email" placeholder="name@example.com"></div>
+          <div class="form-row" style="flex:1;"><label>Phone</label><input type="tel" id="o-phone" maxlength="30" inputmode="tel"></div>
+        </div>
+
+        <div class="form-row"><label>What they want (their words)</label><textarea id="o-request" placeholder="e.g. Bourbon board with Weller stave, engraved 'The Smiths 2026', for Christmas"></textarea></div>
+
+        <div class="form-row"><label>Items</label>
+          <div id="o-items"></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <select id="o-add-listing" style="flex:1;min-width:160px;" onchange="addOrderItemFromListing(this.value);this.value=''"></select>
+            <button class="btn btn-secondary btn-sm" onclick="addOrderItemCustom()">➕ Custom item</button>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:8px;">
+          <div class="form-row" style="flex:1;"><label>Total ($)</label><input type="number" id="o-total" min="0" step="0.01" inputmode="decimal" oninput="orderTotalTouched=true;updateOrderMoney()"></div>
+          <div class="form-row" style="flex:1;"><label>Deposit %</label><input type="number" id="o-deposit" min="0" max="100" step="1" inputmode="numeric" value="50" oninput="updateOrderMoney()"></div>
+          <div class="form-row" style="flex:1;"><label>Paid so far ($)</label><input type="number" id="o-paid" min="0" step="0.01" inputmode="decimal" value="0" oninput="updateOrderMoney()"></div>
+        </div>
+        <div id="o-money" style="font-size:12.5px;margin:-4px 0 10px;color:var(--charcoal);"></div>
+
+        <div style="display:flex;gap:8px;">
+          <div class="form-row" style="flex:1;"><label>Delivery</label>
+            <select id="o-fulfill" onchange="onOrderFulfillChg()">
+              <option value="">— Not decided —</option>
+              <option value="ship">📦 Ship</option>
+              <option value="local">📍 Local pickup/delivery</option>
+            </select>
+          </div>
+          <div class="form-row" style="flex:1;"><label>Due date</label><input type="date" id="o-due"></div>
+        </div>
+        <div class="form-row" id="o-addr-row"><label>Ship to</label><textarea id="o-addr" style="min-height:56px;" placeholder="Name, street, city, state, ZIP"></textarea></div>
+
+        <div class="form-row"><label>Status</label>
+          <select id="o-status">
+            <option value="quote">💬 Quote</option>
+            <option value="awaiting_deposit">⏳ Waiting for deposit</option>
+            <option value="in_progress">🔨 In progress</option>
+            <option value="ready">🎉 Ready</option>
+            <option value="shipped">📦 Shipped</option>
+            <option value="delivered">🤝 Delivered / picked up</option>
+            <option value="completed">✅ Completed</option>
+            <option value="cancelled">✖️ Cancelled</option>
+          </select>
+        </div>
+        <div class="form-row"><label>Payment link (optional)</label><input type="url" id="o-paylink" maxlength="500" placeholder="e.g. a Square payment link — connected automatically later"></div>
+        <div class="form-row"><label>Private notes</label><textarea id="o-notes" placeholder="Anything for you only"></textarea></div>
+
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-primary" style="flex:2;" onclick="saveOrder()">💾 Save</button>
+          <button class="btn btn-secondary" style="flex:1;" onclick="cancelOrder()">Cancel</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1007,6 +1093,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
       <button class="btn btn-secondary" onclick="exportCSV('supplies')" style="font-size:12px;">📦 Export Supplies</button>
       <button class="btn btn-secondary" onclick="exportCSV('resources')" style="font-size:12px;">📚 Export Resources</button>
       <button class="btn btn-secondary" onclick="exportCSV('listings')" style="font-size:12px;">🏷️ Export Listings</button>
+      <button class="btn btn-secondary" onclick="exportCSV('orders')" style="font-size:12px;">📋 Export Orders</button>
       <button class="btn btn-primary" onclick="exportAllCSV()" style="font-size:12px;">⬇️ Export All</button>
     </div>
   </div>
@@ -1050,7 +1137,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 const WORKER_URL    = "https://egcw-proxy.ed-53c.workers.dev";
 const SUPABASE_URL  = "https://boousgzchnrrhrlyhday.supabase.co"; // proxied through Worker
 const STORAGE_KEY   = 'egcw_v5'; // bumped to clear duplicate data from previous builds
-const APP_VERSION   = 'v3.2';   // Phase 2c: AI listing helper. Needs Worker Session 11
+const APP_VERSION   = 'v3.3';   // Phase 2d: quotes & orders. Needs Worker Session 11 + EGCW_3_Shop.sql
 
 // ════════════════════════════════════════════════════════════════
 // SHOP LOCATIONS (v2.3) — the ONE list every location dropdown is built from.
@@ -1186,7 +1273,7 @@ async function signOut() {
   }
   clearAuth();
   // Remove this device's saved copy of the workshop data
-  ['_tools', '_projects', '_inv', '_res', '_ctags', '_listings', '_lcats'].forEach(k => localStorage.removeItem(STORAGE_KEY + k));   // v3.1: + listings
+  ['_tools', '_projects', '_inv', '_res', '_ctags', '_listings', '_lcats', '_orders'].forEach(k => localStorage.removeItem(STORAGE_KEY + k));   // v3.1: + listings, v3.3: + orders
   localStorage.removeItem(OUTBOX_KEY);   // v2.1
   location.reload();
 }
@@ -1241,6 +1328,7 @@ function saveLocal() {
   localStorage.setItem(STORAGE_KEY+'_res',      JSON.stringify(resources));
   localStorage.setItem(STORAGE_KEY+'_ctags',    JSON.stringify(customTags));
   localStorage.setItem(STORAGE_KEY+'_listings', JSON.stringify(listings));   // v3.1
+  localStorage.setItem(STORAGE_KEY+'_orders',   JSON.stringify(orders));     // v3.3
 }
 
 function loadLocal() {
@@ -1250,6 +1338,7 @@ function loadLocal() {
   resources  = JSON.parse(localStorage.getItem(STORAGE_KEY+'_res')      || '[]');
   customTags = JSON.parse(localStorage.getItem(STORAGE_KEY+'_ctags')    || '[]');
   listings   = JSON.parse(localStorage.getItem(STORAGE_KEY+'_listings') || '[]');   // v3.1
+  orders     = JSON.parse(localStorage.getItem(STORAGE_KEY+'_orders')   || '[]');   // v3.3
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -1279,7 +1368,7 @@ async function doSync() {
     const waiting = await flushOutbox();
     if (waiting) { showSyncBanners('pending', waiting); renderAll(); return; }
 
-    const tables = ['projects','tools','maintenance','supplies','resources','listings'];   // v3.1: + listings
+    const tables = ['projects','tools','maintenance','supplies','resources','listings','orders'];   // v3.1: + listings, v3.3: + orders
     const fetches = tables.map(table =>
       workerFetch(WORKER_URL + '/supabase', {
         method: 'POST',
@@ -1307,6 +1396,7 @@ async function doSync() {
     const rData = { rows: all.resources.map(o => [o.id,o.timestamp,o.title,o.type,o.url,o.notes,o.ideanote,o.projectid,o.toolid]) };
     const mData = { rows: all.maintenance.map(o=>[o.id,o.toolid,o.toolname,o.date,o.note]) };
     listings = all.listings.map(listingFromRow);   // v3.1: real numbers and lists, no conversion needed
+    orders   = all.orders.map(orderFromRow);       // v3.3
 
     {
       // Build a map of existing local projects to preserve any local-only data
@@ -1459,7 +1549,7 @@ function showStatus(msg, type='', ms=2800) {
 // Table name mapping (same as sheetForType but lowercase for Supabase)
 function tableForSheet(sheetName) {
   return { Projects:'projects', Tools:'tools', Supplies:'supplies',
-           Resources:'resources', Maintenance:'maintenance', Listings:'listings' }[sheetName] || sheetName.toLowerCase();
+           Resources:'resources', Maintenance:'maintenance', Listings:'listings', Orders:'orders' }[sheetName] || sheetName.toLowerCase();
 }
 
 async function toSupabase(p) {
@@ -1651,6 +1741,7 @@ function renderAll() {
   rebuildCustomTags();
   showPTab(activePTab);
   if($('lsub-form').style.display!=='block') renderListings();   // v3.1
+  if($('osub-form').style.display!=='block') renderOrders(); else renderOrderCounts();   // v3.3
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -1714,6 +1805,19 @@ function menuItemsFor(id, type) {
       if(l.status==='draft')    items.push({ icon:'🏷️', label:'Mark ready',     action:`setListingStatus(${jsArg(id)},'ready')` });
       if(l.status!=='sold')     items.push({ icon:'💰', label:'Mark sold',      action:`markListingSold(${jsArg(id)})` });
       if(l.status!=='archived') items.push({ icon:'🗄️', label:'Archive',        action:`setListingStatus(${jsArg(id)},'archived')` });
+      if(l.status!=='archived' && !(l.kind==='one_of_a_kind' && l.status==='sold'))
+        items.push({ icon:'📋', label:'New order / quote', action:`orderFromListing(${jsArg(id)})` });   // v3.3
+    }
+  }
+  if(type==='order'){   // v3.3
+    const o=orders.find(x=>x.id===id);
+    if(o){
+      const m=orderMoney(o);
+      items.push('---');
+      if(o.total!=null) items.push({ icon:'📋', label:'Copy quote message', action:`copyQuote(${jsArg(id)})` });
+      if(o.total!=null && m.balance>0 && o.status!=='cancelled') items.push({ icon:'💵', label:'Record a payment', action:`recordPayment(${jsArg(id)},false)` });
+      if(o.status!=='cancelled' && o.status!=='completed') items.push({ icon:'✖️', label:'Cancel order', action:`setOrderStatus(${jsArg(id)},'cancelled')` });
+      if(o.status==='cancelled') items.push({ icon:'↩︎', label:'Reopen as quote', action:`setOrderStatus(${jsArg(id)},'quote')` });
     }
   }
   if(type==='tool'){
@@ -1738,6 +1842,7 @@ function findItem(id, type) {
   if (type==='inventory') return inventory.find(x=>x.id===id);
   if (type==='resource')  return resources.find(x=>x.id===id);
   if (type==='listing')   return listings.find(x=>x.id===id);   // v3.1
+  if (type==='order')     return orders.find(x=>x.id===id);     // v3.3
   return null;
 }
 
@@ -1745,7 +1850,7 @@ function findItem(id, type) {
 function deleteItem(id, type) {
   const item = findItem(id, type);
   if (!item) return;
-  const name = item.name || item.title || 'this item';
+  const name = item.name || item.title || (item.customerName ? 'order for '+item.customerName : 'this item');   // v3.3: orders
   if (!confirm(`Delete "${name}"?\n\nThis removes it from the app and from Supabase.`)) return;
 
   if (type==='project')   projects  = projects.filter(x=>x.id!==id);
@@ -1753,6 +1858,7 @@ function deleteItem(id, type) {
   if (type==='inventory') inventory = inventory.filter(x=>x.id!==id);
   if (type==='resource')  resources = resources.filter(x=>x.id!==id);
   if (type==='listing')   listings  = listings.filter(x=>x.id!==id);   // v3.1
+  if (type==='order')     orders    = orders.filter(x=>x.id!==id);     // v3.3
 
   saveLocal();
   toSheet({action:'delete', sheet:sheetForType(type), id});
@@ -1761,7 +1867,7 @@ function deleteItem(id, type) {
 }
 
 function sheetForType(type) {
-  return {project:'Projects',tool:'Tools',inventory:'Supplies',resource:'Resources',listing:'Listings'}[type]||'Projects';
+  return {project:'Projects',tool:'Tools',inventory:'Supplies',resource:'Resources',listing:'Listings',order:'Orders'}[type]||'Projects';
 }
 
 function rerenderFor(type) {
@@ -1770,6 +1876,7 @@ function rerenderFor(type) {
   if(type==='inventory') renderInvList();
   if(type==='resource')  renderResList();
   if(type==='listing')   { renderListings(); renderAllPLists(); }   // v3.1
+  if(type==='order')     renderOrders();   // v3.3
 }
 
 // ── MOVE TOOL → INVENTORY ─────────────────────────────────────────
@@ -1807,6 +1914,7 @@ function editItem(id, type) {
   if(type==='inventory') editInvItem(id);
   if(type==='resource')  editResource(id);
   if(type==='listing')   { showTab('sell'); editListing(id); }   // v3.1
+  if(type==='order')     { showTab('sell'); editOrder(id); }     // v3.3
 }
 
 // ── EDIT TOOL ─────────────────────────────────────────────────────
@@ -1970,7 +2078,7 @@ function showTab(t) {
   $('tab-'+t).classList.add('active');
   if(t==='projects')  { renderToolChips(); showPTab(activePTab); }   // v2.1: remember the last list
   if(t==='shop')      { renderToolList(); renderInvList(); }
-  if(t==='sell' && $('lsub-form').style.display!=='block') renderListings();   // v3.1 (keeps an open form)
+  if(t==='sell') showSellMode(activeSellMode);   // v3.1/v3.3 (keeps an open form)
   if(t==='resources') { populateProjectDropdown(); renderResList(); }
 }
 
@@ -3473,6 +3581,10 @@ function exportCSV(type) {
     headers = ['ID','Created','Status','Kind','Title','Category','Price','From price','Lead time (days)','Delivery','Deposit %','Options','Photos','Description','Materials','Materials cost','Hours','Sold price','Sold on','Project ID','Notes'];
     rows = listings.map(l => [l.id, l.createdAt?new Date(l.createdAt).toLocaleDateString():'', l.status, l.kind, l.title, l.category, l.price??'', l.priceIsFrom?'yes':'', l.leadTimeDays??'', l.fulfillment, l.depositPct, (l.options||[]).map(o=>o.name+': '+(o.choices||[]).map(c=>c.label+(c.add?' +$'+c.add:'')).join('/')).join('; '), (l.photos||[]).join(' | '), l.description, l.materialsNote, l.materialsCost??'', l.hours??'', l.soldPrice??'', l.soldAt?new Date(l.soldAt).toLocaleDateString():'', l.projectId, l.notes]);
     filename = 'egcw-listings.csv';
+  } else if(type === 'orders') {   // v3.3
+    headers = ['ID','Created','Status','Customer','Email','Phone','Request','Items','Total','Deposit %','Paid','Balance','Deposit paid','Paid in full','Delivery','Ship to','Due','Payment link','Notes'];
+    rows = orders.map(o => { const m=orderMoney(o); return [o.id, o.createdAt?new Date(o.createdAt).toLocaleDateString():'', o.status, o.customerName, o.customerEmail, o.customerPhone, o.request, o.items.map(i=>itemLine(i)+' @ $'+i.price).join('; '), o.total??'', o.depositPct, m.paid, o.total==null?'':m.balance, o.depositPaidAt?new Date(o.depositPaidAt).toLocaleDateString():'', o.paidInFullAt?new Date(o.paidInFullAt).toLocaleDateString():'', o.fulfillment, o.shipAddress, o.dueDate, o.paymentLink, o.notes]; });
+    filename = 'egcw-orders.csv';
   }
   const csv = [headers.map(esc).join(','), ...rows.map(r=>r.map(esc).join(','))].join('\n');
   const blob = new Blob([csv], {type:'text/csv'});
@@ -3484,7 +3596,7 @@ function exportCSV(type) {
 }
 
 async function exportAllCSV() {
-  ['projects','tools','supplies','resources','listings'].forEach((t,i) => setTimeout(()=>exportCSV(t), i*300));   // v3.1: + listings
+  ['projects','tools','supplies','resources','listings','orders'].forEach((t,i) => setTimeout(()=>exportCSV(t), i*300));   // v3.1: + listings, v3.3: + orders
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -3671,6 +3783,7 @@ function fillListingProjects(selected){
   sel.value=selected||'';
 }
 function openListingForm(l){
+  if(activeSellMode!=='listings') showSellMode('listings');   // v3.3
   editingListingId = l.id && listings.some(x=>x.id===l.id) ? l.id : null;
   $('l-form-title').textContent = editingListingId ? '✏️ Edit listing' : '➕ New listing';
   $('l-kind').value=l.kind||'one_of_a_kind';
@@ -3805,19 +3918,378 @@ function saveListing(){
 }
 
 
+// ════════════════════════════════════════════════════════════════
+// SELL — QUOTES & ORDERS (v3.3, Phase 2d)
+// quote → waiting for deposit → in progress → ready → shipped / delivered → completed
+// Saved to the Supabase table `orders` with real numbers, dates and an items list.
+// ════════════════════════════════════════════════════════════════
+const ORDER_STATUS = {
+  quote:'💬 Quote', awaiting_deposit:'⏳ Waiting for deposit', in_progress:'🔨 In progress', ready:'🎉 Ready',
+  shipped:'📦 Shipped', delivered:'🤝 Delivered', completed:'✅ Completed', cancelled:'✖️ Cancelled'
+};
+const ORDER_GROUPS = {
+  quotes:['quote'], active:['awaiting_deposit','in_progress','ready','shipped','delivered'],
+  done:['completed'], cancelled:['cancelled']
+};
+let orders = [];
+let activeSellMode = 'listings', activeOTab = 'quotes';
+let editingOrderId = null, orderItems = [], orderTotalTouched = false;
+
+const money2 = n => Math.round(Number(n||0)*100)/100;
+function orderFromRow(o){
+  const list = v => Array.isArray(v) ? v : (()=>{ try{ const j=JSON.parse(v||'[]'); return Array.isArray(j)?j:[]; }catch(e){ return []; } })();
+  const num = v => v==null||v==='' ? null : Number(v);
+  return {
+    id:o.id, createdAt:o.created_at||'', updatedAt:o.updated_at||'',
+    status:ORDER_STATUS[o.status]?o.status:'quote',
+    customerName:o.customer_name||'', customerEmail:o.customer_email||'', customerPhone:o.customer_phone||'',
+    request:o.request||'',
+    items:list(o.items).filter(i=>i&&typeof i==='object').map(i=>({ listingId:i.listing_id||'', title:String(i.title||''),
+      options:Array.isArray(i.options)?i.options.map(x=>({ name:String(x&&x.name||''), choice:String(x&&x.choice||''), add:Number(x&&x.add)||0 })):[],
+      qty:Number(i.qty)||1, price:Number(i.price)||0 })),
+    total:num(o.total), depositPct:o.deposit_pct==null?50:Number(o.deposit_pct), amountPaid:Number(o.amount_paid)||0,
+    depositPaidAt:o.deposit_paid_at||'', paidInFullAt:o.paid_in_full_at||'',
+    fulfillment:o.fulfillment==='ship'||o.fulfillment==='local'?o.fulfillment:'', shipAddress:o.ship_address||'',
+    dueDate:o.due_date?String(o.due_date).slice(0,10):'', paymentLink:o.square_payment_link||'', squareOrderId:o.square_order_id||'',
+    notes:o.notes||''
+  };
+}
+function orderToRecord(o){
+  return {
+    id:o.id, created_at:o.createdAt||new Date().toISOString(), status:o.status,
+    customer_name:o.customerName, customer_email:o.customerEmail||'', customer_phone:o.customerPhone||'',
+    request:o.request||'',
+    items:(o.items||[]).map(i=>({ listing_id:i.listingId||null, title:i.title, options:i.options||[], qty:i.qty, price:i.price })),
+    total:o.total, deposit_pct:o.depositPct==null?50:o.depositPct, amount_paid:o.amountPaid||0,
+    deposit_paid_at:o.depositPaidAt||null, paid_in_full_at:o.paidInFullAt||null,
+    fulfillment:o.fulfillment||null, ship_address:o.shipAddress||'', due_date:o.dueDate||null,
+    square_payment_link:o.paymentLink||'', square_order_id:o.squareOrderId||'', notes:o.notes||''
+  };
+}
+function saveOrderRecord(o){ toSheet({ action:'save', sheet:'Orders', id:o.id, title:'order for '+o.customerName, record:orderToRecord(o) }); }
+
+// money for one order
+function orderMoney(o){
+  const total=o.total==null?0:money2(o.total), paid=money2(o.amountPaid);
+  const depositDue=money2(total*(o.depositPct==null?50:o.depositPct)/100);
+  return { total, paid, depositDue, balance:money2(Math.max(0,total-paid)), depositMet: paid>=depositDue };
+}
+function itemLine(i){
+  const opts=(i.options||[]).filter(x=>x.choice).map(x=>x.choice).join(', ');
+  return i.title+(opts?' ('+opts+')':'')+(i.qty>1?' ×'+i.qty:'');
+}
+function fmtDue(d){ if(!d) return ''; const x=new Date(d+'T12:00:00'); return isNaN(x)?d:x.toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'}); }
+function todayISO(){ const d=new Date(); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+function addDaysISO(days){ const d=new Date(); d.setDate(d.getDate()+days); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); }
+
+// ── Listings / Orders switch
+function showSellMode(mode){
+  activeSellMode=mode;
+  $('sell-listings').style.display = mode==='listings' ? 'block' : 'none';
+  $('sell-orders').style.display   = mode==='orders'   ? 'block' : 'none';
+  $('sellmode-listings').className='btn btn-sm '+(mode==='listings'?'btn-primary':'btn-secondary');
+  $('sellmode-orders').className  ='btn btn-sm '+(mode==='orders'?'btn-primary':'btn-secondary');
+  if(mode==='orders' && $('osub-form').style.display!=='block') renderOrders();
+  if(mode==='listings' && $('lsub-form').style.display!=='block') renderListings();
+}
+
+// ── lists
+function showOTab(t){
+  activeOTab=t;
+  Object.keys(ORDER_GROUPS).forEach(x=>$('otab-'+x)&&$('otab-'+x).classList.toggle('active',x===t));
+  $('osub-form').style.display='none'; $('osub-list').style.display='block';
+  renderOrders();
+}
+function renderOrderCounts(){
+  Object.keys(ORDER_GROUPS).forEach(g=>{ const c=orders.filter(o=>ORDER_GROUPS[g].includes(o.status)).length; const b=$('ocount-'+g); if(b) b.textContent=c?'('+c+')':''; });
+  const open=orders.filter(o=>ORDER_GROUPS.quotes.includes(o.status)||ORDER_GROUPS.active.includes(o.status)).length;
+  const b=$('ocount-open'); if(b) b.textContent=open?'('+open+')':'';
+}
+function renderOrders(){
+  renderOrderCounts();
+  const el=$('order-list'); if(!el) return;
+  const q=($('srch-orders')?.value||'').trim().toLowerCase();
+  let list=orders.filter(o=>ORDER_GROUPS[activeOTab].includes(o.status));
+  if(q) list=list.filter(o=>[o.customerName,o.customerEmail,o.customerPhone,o.request,o.notes,o.shipAddress,...o.items.map(i=>i.title)].some(v=>(v||'').toLowerCase().includes(q)));
+  // active: soonest due first (no date last); others newest first
+  list=list.slice().sort(activeOTab==='active'
+    ? (a,b)=>(a.dueDate||'9999').localeCompare(b.dueDate||'9999') || (Date.parse(b.createdAt)||0)-(Date.parse(a.createdAt)||0)
+    : (a,b)=>(Date.parse(b.createdAt)||0)-(Date.parse(a.createdAt)||0));
+  if(!list.length){
+    const msg = q ? 'No orders match.' : {quotes:'No open quotes. Tap ➕ New quote / order, or "New order" in a listing\'s ⋯ menu.',active:'Nothing in progress.',done:'No completed orders yet.',cancelled:'Nothing cancelled.'}[activeOTab];
+    el.innerHTML=`<div class="empty-state"><div class="ei">📋</div><p>${esc(msg)}</p></div>`; return;
+  }
+  el.innerHTML=list.map(orderCard).join('');
+}
+function orderNextButtons(o){
+  const id=jsArg(o.id), m=orderMoney(o), b=(cls,label,fn)=>`<button class="btn ${cls} btn-sm" onclick="event.stopPropagation();${fn}">${label}</button>`;
+  switch(o.status){
+    case 'quote':            return b('btn-primary','✅ Quote accepted',`acceptQuote(${id})`)+b('btn-secondary','📋 Copy quote',`copyQuote(${id})`);
+    case 'awaiting_deposit': return b('btn-green','💵 Deposit received',`recordPayment(${id},true)`)+b('btn-secondary','📋 Copy quote',`copyQuote(${id})`);
+    case 'in_progress':      return b('btn-primary','🎉 Mark ready',`setOrderStatus(${id},'ready')`);
+    case 'ready':            return (o.fulfillment!=='local'?b('btn-primary','📦 Shipped',`setOrderStatus(${id},'shipped')`):'')
+                                  +(o.fulfillment!=='ship'?b('btn-primary','🤝 Delivered',`setOrderStatus(${id},'delivered')`):'')
+                                  +(m.balance>0?b('btn-green','💵 Payment',`recordPayment(${id},false)`):'');
+    case 'shipped': case 'delivered':
+                             return (m.balance>0?b('btn-green','💵 Paid in full',`markPaidInFull(${id})`):'')+b('btn-primary','✅ Complete',`completeOrder(${id})`);
+    default: return '';
+  }
+}
+function orderMoneyText(o){
+  const m=orderMoney(o);
+  if(o.total==null) return 'No total yet';
+  if(o.status==='cancelled') return fmtMoney(m.total)+(m.paid?' · paid '+fmtMoney(m.paid):'');
+  if(m.balance<=0) return fmtMoney(m.total)+' · ✅ paid in full';
+  if(m.paid<=0) return fmtMoney(m.total)+(m.depositDue>0?' · deposit '+fmtMoney(m.depositDue)+' due':'');
+  return fmtMoney(m.total)+' · paid '+fmtMoney(m.paid)+' · balance '+fmtMoney(m.balance);
+}
+function orderCard(o){
+  const id=jsArg(o.id);
+  const overdue = o.dueDate && o.dueDate<todayISO() && ORDER_GROUPS.active.includes(o.status) && !['shipped','delivered'].includes(o.status);
+  const items=o.items.length ? o.items.map(itemLine).join(' · ') : (o.request||'(no items yet)');
+  const btns=orderNextButtons(o);
+  return `<div class="proj-card" style="cursor:pointer;" onclick="editOrder(${id})">
+    <div style="display:flex;gap:8px;align-items:flex-start;">
+      <div style="flex:1;min-width:0;">
+        <div class="proj-card-name">${esc(o.customerName||'(no name)')}</div>
+        <div class="proj-card-meta">${esc(ORDER_STATUS[o.status])}${o.fulfillment?' · '+(o.fulfillment==='ship'?'📦 Ship':'📍 Local'):''}</div>
+      </div>
+      ${menuBtn(o.id,'order')}
+    </div>
+    <div style="font-size:13px;color:var(--charcoal);margin-top:6px;">${esc(items.length>160?items.slice(0,157)+'…':items)}</div>
+    <div style="font-size:14px;font-weight:700;color:var(--accent);margin-top:5px;">${esc(orderMoneyText(o))}</div>
+    ${o.dueDate&&o.status!=='completed'&&o.status!=='cancelled'?`<div style="font-size:12px;margin-top:3px;color:${overdue?'var(--red)':'var(--muted)'};font-weight:${overdue?700:400};">📅 ${overdue?'Overdue — was due ':'Due '}${esc(fmtDue(o.dueDate))}</div>`:''}
+    ${o.status==='completed'&&o.paidInFullAt?`<div style="font-size:12px;color:var(--muted);margin-top:3px;">Completed · paid ${esc(new Date(o.paidInFullAt).toLocaleDateString())}</div>`:''}
+    ${btns?`<div class="proj-actions" style="margin-top:8px;flex-wrap:wrap;">${btns}</div>`:''}
+  </div>`;
+}
+
+// ── status steps
+function setOrderStatus(id, status){
+  const o=orders.find(x=>x.id===id); if(!o) return;
+  o.status=status; saveLocal(); saveOrderRecord(o);
+  showStatus('✅ '+o.customerName+': '+ORDER_STATUS[status],'ok');
+  renderOrders();
+}
+function acceptQuote(id){
+  const o=orders.find(x=>x.id===id); if(!o) return;
+  if(o.total==null){ showStatus('⚠️ Add a total before accepting the quote','err',4000); editOrder(id); return; }
+  setOrderStatus(id, orderMoney(o).depositDue>0 && !orderMoney(o).depositMet ? 'awaiting_deposit' : 'in_progress');
+}
+function recordPayment(id, isDeposit){
+  const o=orders.find(x=>x.id===id); if(!o) return;
+  const m=orderMoney(o);
+  const suggest = isDeposit ? Math.max(0,money2(m.depositDue-m.paid)) : m.balance;
+  const ans=prompt((isDeposit?'Deposit received from ':'Payment received from ')+o.customerName+' ($):', suggest?String(suggest):'');
+  if(ans===null) return;
+  const n=numOrNull(ans);
+  if(n==null || Number.isNaN(n) || n<=0){ showStatus('⚠️ Enter the amount as a number, e.g. 45','err',4000); return; }
+  o.amountPaid=money2(m.paid+n);
+  const now=new Date().toISOString();
+  if(!o.depositPaidAt && o.amountPaid>=m.depositDue) o.depositPaidAt=now;
+  if(o.total!=null && o.amountPaid>=m.total && !o.paidInFullAt) o.paidInFullAt=now;
+  if(o.status==='awaiting_deposit' && o.amountPaid>=m.depositDue) o.status='in_progress';
+  saveLocal(); saveOrderRecord(o);
+  const after=orderMoney(o);
+  showStatus('💵 '+fmtMoney(n)+' recorded'+(after.balance>0?' — balance '+fmtMoney(after.balance):' — paid in full'),'ok');
+  renderOrders();
+}
+function markPaidInFull(id){
+  const o=orders.find(x=>x.id===id); if(!o||o.total==null) return;
+  o.amountPaid=money2(o.total); o.paidInFullAt=o.paidInFullAt||new Date().toISOString(); if(!o.depositPaidAt) o.depositPaidAt=o.paidInFullAt;
+  saveLocal(); saveOrderRecord(o);
+  showStatus('💵 '+o.customerName+' paid in full','ok'); renderOrders();
+}
+function completeOrder(id){
+  const o=orders.find(x=>x.id===id); if(!o) return;
+  const m=orderMoney(o);
+  if(m.balance>0 && !confirm(o.customerName+' still owes '+fmtMoney(m.balance)+'. Mark the order complete anyway?')) return;
+  o.status='completed';
+  if(m.balance<=0 && !o.paidInFullAt) o.paidInFullAt=new Date().toISOString();
+  // one-of-a-kind pieces in this order are now sold (builds your price history)
+  let sold=0;
+  for(const it of o.items){
+    const l=it.listingId && listings.find(x=>x.id===it.listingId);
+    if(l && l.kind==='one_of_a_kind' && l.status!=='sold'){ l.status='sold'; l.soldPrice=money2(it.price); l.soldAt=new Date().toISOString(); saveListingRecord(l); sold++; }
+  }
+  saveLocal(); saveOrderRecord(o);
+  showStatus('✅ Order complete'+(sold?' — '+sold+' listing'+(sold>1?'s':'')+' marked sold':''),'ok');
+  renderOrders(); renderListings();
+}
+
+// ── quote message to paste into an email
+function quoteText(o){
+  const m=orderMoney(o), first=(o.customerName||'').trim().split(/\s+/)[0]||'there';
+  const lines=o.items.map(i=>'• '+itemLine(i)+': '+fmtMoney(money2(i.price*i.qty)));
+  const leads=o.items.map(i=>{ const l=listings.find(x=>x.id===i.listingId); return l&&l.leadTimeDays!=null?l.leadTimeDays:null; }).filter(x=>x!=null);
+  const out=['Hi '+first+',','','Thanks for reaching out to EG Custom Woodworking! Here is your quote:',''];
+  if(lines.length) out.push(...lines); else if(o.request) out.push('• '+o.request);
+  out.push('', 'Total: '+fmtMoney(m.total));
+  if(m.depositDue>0 && m.depositDue<m.total) out.push('To get started I ask for a '+o.depositPct+'% deposit of '+fmtMoney(m.depositDue)+'. The balance of '+fmtMoney(money2(m.total-m.depositDue))+' is due when it is ready'+(o.fulfillment==='ship'?', before it ships':'')+'.');
+  else if(m.depositDue>=m.total && m.total>0) out.push('Payment of '+fmtMoney(m.total)+' is due to get started.');
+  if(o.dueDate) out.push('I expect to have it ready by '+fmtDue(o.dueDate)+'.');
+  else if(leads.length) out.push('It takes about '+Math.max(...leads)+' days to make.');
+  if(o.paymentLink) out.push('', 'You can pay here: '+o.paymentLink);
+  out.push('', 'Thanks,', 'Ed Grasse', 'EG Custom Woodworking');
+  return out.join('\n');
+}
+async function copyQuote(id){
+  const o=orders.find(x=>x.id===id); if(!o) return;
+  if(o.total==null){ showStatus('⚠️ Add a total first','err'); return; }
+  const text=quoteText(o);
+  try { await navigator.clipboard.writeText(text); showStatus('📋 Quote copied — paste it into an email to '+o.customerName,'ok',4000); }
+  catch(e){ prompt('Copy this quote:', text); }
+}
+
+// ── form
+function fillOrderListingSelect(){
+  const sel=$('o-add-listing'); if(!sel) return;
+  const ls=listings.filter(l=>l.status==='ready'||l.status==='draft').sort((a,b)=>(a.status===b.status?0:a.status==='ready'?-1:1)||a.title.localeCompare(b.title));
+  sel.innerHTML='<option value="">➕ Add a listing…</option>'+ls.map(l=>`<option value="${esc(l.id)}">${esc(l.title)}${l.price!=null?' — '+esc(listingPriceText(l)):''}${l.status==='draft'?' (draft)':''}</option>`).join('');
+}
+function openOrderForm(o){
+  editingOrderId = o.id && orders.some(x=>x.id===o.id) ? o.id : null;
+  $('o-form-title').textContent = editingOrderId ? '✏️ Edit order' : (o.status==='quote'||!o.status ? '➕ New quote' : '➕ New order');
+  $('o-form-title').dataset.createdAt=o.createdAt||'';
+  $('o-form-title').dataset.depositPaidAt=o.depositPaidAt||''; $('o-form-title').dataset.paidInFullAt=o.paidInFullAt||'';
+  $('o-name').value=o.customerName||''; $('o-email').value=o.customerEmail||''; $('o-phone').value=o.customerPhone||'';
+  $('o-request').value=o.request||'';
+  orderItems=JSON.parse(JSON.stringify(o.items||[]));
+  $('o-total').value=o.total==null?'':o.total; $('o-deposit').value=o.depositPct==null?50:o.depositPct; $('o-paid').value=o.amountPaid||0;
+  $('o-fulfill').value=o.fulfillment||''; $('o-addr').value=o.shipAddress||''; $('o-due').value=o.dueDate||'';
+  $('o-status').value=o.status||'quote'; $('o-paylink').value=o.paymentLink||''; $('o-notes').value=o.notes||'';
+  orderTotalTouched = !!editingOrderId && o.total!=null && money2(o.total)!==itemsTotal();
+  fillOrderListingSelect(); renderOrderItems(); onOrderFulfillChg(); updateOrderMoney();
+  $('osub-list').style.display='none'; $('osub-form').style.display='block';
+  window.scrollTo(0,0);
+}
+function newOrder(){ openOrderForm({ status:'quote' }); }
+function editOrder(id){ const o=orders.find(x=>x.id===id); if(o){ showSellMode('orders'); openOrderForm(o); } }
+function cancelOrder(){ editingOrderId=null; $('osub-form').style.display='none'; $('osub-list').style.display='block'; renderOrders(); }
+function orderFromListing(lid){
+  showTab('sell'); showSellMode('orders'); showOTab('quotes'); newOrder(); addOrderItemFromListing(lid);
+}
+function onOrderFulfillChg(){ $('o-addr-row').style.display = $('o-fulfill').value==='ship' ? 'block' : 'none'; }
+function itemsTotal(){ return money2(orderItems.reduce((s,i)=>s+(Number(i.price)||0)*(Number(i.qty)||0),0)); }
+function updateOrderMoney(){
+  if(!orderTotalTouched && orderItems.length) $('o-total').value=itemsTotal();
+  const total=numField('o-total'), dep=numField('o-deposit'), paid=numField('o-paid');
+  const el=$('o-money');
+  if([total,dep,paid].some(Number.isNaN) || total==null){ el.textContent=''; return; }
+  const m=orderMoney({ total, depositPct:dep==null?50:dep, amountPaid:paid||0 });
+  el.innerHTML=`Deposit: <b>${esc(fmtMoney(m.depositDue))}</b> · Paid: <b>${esc(fmtMoney(m.paid))}</b> · Balance: <b>${esc(fmtMoney(m.balance))}</b>`+
+    (orderTotalTouched&&orderItems.length&&money2(total)!==itemsTotal()?` <span style="color:var(--muted);">(items add up to ${esc(fmtMoney(itemsTotal()))} — <a href="#" onclick="orderTotalTouched=false;updateOrderMoney();return false;">use that</a>)</span>`:'');
+}
+function addOrderItemFromListing(lid){
+  const l=listings.find(x=>x.id===lid); if(!l) return;
+  const options=(l.options||[]).map(op=>({ name:op.name, choice:(op.choices[0]||{}).label||'', add:Number((op.choices[0]||{}).add)||0 }));
+  orderItems.push({ listingId:l.id, title:l.title, options, qty:1, price:money2((l.price||0)+options.reduce((s,x)=>s+x.add,0)) });
+  if(!$('o-due').value && l.leadTimeDays!=null) $('o-due').value=addDaysISO(l.leadTimeDays);
+  if(orderItems.length===1 && l.depositPct!=null) $('o-deposit').value=l.depositPct;
+  if(!$('o-fulfill').value && l.fulfillment!=='either') { $('o-fulfill').value=l.fulfillment; onOrderFulfillChg(); }
+  renderOrderItems(); updateOrderMoney();
+}
+function addOrderItemCustom(){ orderItems.push({ listingId:'', title:'', options:[], qty:1, price:0 }); renderOrderItems(); updateOrderMoney(); }
+function setOrderItemChoice(i, k, label){
+  const it=orderItems[i], l=listings.find(x=>x.id===it.listingId); if(!l) return;
+  const op=(l.options||[])[k]; if(!op) return;
+  const ch=op.choices.find(c=>c.label===label)||{label:'',add:0};
+  it.options[k]={ name:op.name, choice:ch.label, add:Number(ch.add)||0 };
+  it.price=money2((l.price||0)+it.options.reduce((s,x)=>s+(Number(x&&x.add)||0),0));
+  renderOrderItems(); updateOrderMoney();
+}
+function renderOrderItems(){
+  const el=$('o-items'); if(!el) return;
+  el.innerHTML=orderItems.map((it,i)=>{
+    const l=it.listingId && listings.find(x=>x.id===it.listingId);
+    const opts=l ? (l.options||[]).map((op,k)=>`
+      <div style="display:flex;gap:6px;align-items:center;margin-top:4px;">
+        <span style="font-size:12px;color:var(--muted);min-width:80px;">${esc(op.name)}</span>
+        <select style="flex:1;" onchange="setOrderItemChoice(${i},${k},this.value)">${op.choices.map(c=>`<option value="${esc(c.label)}"${(it.options[k]||{}).choice===c.label?' selected':''}>${esc(c.label)}${Number(c.add)>0?' (+'+esc(fmtMoney(c.add))+')':''}</option>`).join('')}</select>
+      </div>`).join('') : '';
+    return `<div style="border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px;background:var(--warm);">
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input type="text" value="${esc(it.title)}" maxlength="120" placeholder="Item, e.g. Custom etched glass" oninput="orderItems[${i}].title=this.value" style="flex:1;">
+        <button class="btn btn-secondary btn-sm" title="Remove" onclick="orderItems.splice(${i},1);renderOrderItems();updateOrderMoney()">🗑️</button>
+      </div>
+      ${opts}
+      <div style="display:flex;gap:6px;align-items:center;margin-top:6px;">
+        <span style="font-size:12px;color:var(--muted);">Qty</span>
+        <input type="number" value="${esc(it.qty)}" min="1" max="999" step="1" inputmode="numeric" style="width:64px;" oninput="orderItems[${i}].qty=Number(this.value)||0;updateOrderMoney()">
+        <span style="font-size:12px;color:var(--muted);">each $</span>
+        <input type="number" value="${esc(it.price)}" min="0" step="0.01" inputmode="decimal" style="width:90px;" oninput="orderItems[${i}].price=this.value===''?NaN:Number(this.value);updateOrderMoney()">
+        ${l?`<span style="font-size:11px;color:var(--muted);">🏷️ listing</span>`:''}
+      </div>
+    </div>`;
+  }).join('');
+}
+function saveOrder(){
+  const name=gv('o-name').replace(/\s+/g,' ');
+  if(!name){ showStatus('⚠️ Add the customer\'s name','err'); $('o-name').focus(); return; }
+  const email=gv('o-email');
+  if(email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ showStatus('⚠️ That email doesn\'t look right','err',4000); return; }
+  const items=[];
+  for(const it of orderItems){
+    const title=String(it.title||'').trim().replace(/\s+/g,' ');
+    if(!title){ showStatus('⚠️ Every item needs a name (or remove it)','err',4000); return; }
+    if(!Number.isInteger(Number(it.qty)) || it.qty<1 || it.qty>999){ showStatus('⚠️ Quantity must be a whole number, 1–999','err',4000); return; }
+    if(!isFinite(it.price) || it.price<0){ showStatus('⚠️ Item prices must be numbers (0 or more)','err',4000); return; }
+    items.push({ listingId:it.listingId||'', title:title.slice(0,120), options:(it.options||[]).filter(x=>x&&x.name), qty:Number(it.qty), price:money2(it.price) });
+  }
+  const total=numField('o-total'), dep=numField('o-deposit'), paid=numField('o-paid');
+  if([total,paid].some(Number.isNaN)){ showStatus('⚠️ Total and paid must be numbers (0 or more)','err',4000); return; }
+  if(Number.isNaN(dep) || (dep!=null && dep>100)){ showStatus('⚠️ Deposit must be 0–100%','err',4000); return; }
+  if(!items.length && !$('o-request').value.trim()){ showStatus('⚠️ Add an item or describe what they want','err',4000); return; }
+  const status=$('o-status').value;
+  if(status!=='quote' && status!=='cancelled' && total==null){ showStatus('⚠️ Add a total (or keep it as a quote)','err',4000); return; }
+  const now=new Date().toISOString();
+  const o={
+    id:editingOrderId||genId(), createdAt:$('o-form-title').dataset.createdAt||now, status,
+    customerName:name.slice(0,100), customerEmail:email, customerPhone:gv('o-phone'), request:$('o-request').value.trim(),
+    items, total, depositPct:dep==null?50:dep, amountPaid:paid||0,
+    depositPaidAt:$('o-form-title').dataset.depositPaidAt||'', paidInFullAt:$('o-form-title').dataset.paidInFullAt||'',
+    fulfillment:$('o-fulfill').value, shipAddress:$('o-fulfill').value==='ship'?$('o-addr').value.trim():'',
+    dueDate:$('o-due').value||'', paymentLink:gv('o-paylink'), notes:$('o-notes').value.trim(),
+    squareOrderId:(orders.find(x=>x.id===editingOrderId)||{}).squareOrderId||''
+  };
+  if(o.paymentLink && !safeUrl(o.paymentLink)){ showStatus('⚠️ The payment link must start with https://','err',4000); return; }
+  const m=orderMoney(o);
+  if(m.paid>0 && m.paid>=m.depositDue && !o.depositPaidAt) o.depositPaidAt=now;
+  if(m.paid<m.depositDue) o.depositPaidAt='';
+  if(o.total!=null && m.paid>=m.total && m.total>0 && !o.paidInFullAt) o.paidInFullAt=now;
+  if(m.paid<m.total) o.paidInFullAt='';
+  const idx=orders.findIndex(x=>x.id===o.id);
+  if(idx>=0) orders[idx]=o; else orders.push(o);
+  saveLocal(); saveOrderRecord(o);
+  editingOrderId=null;
+  const group=Object.keys(ORDER_GROUPS).find(g=>ORDER_GROUPS[g].includes(status));
+  showStatus((idx>=0?'✅ Order updated':'✅ Saved')+(group!==activeOTab?' — it\'s in '+$('otab-'+group).textContent.replace(/\(\d+\)/,'').trim():''),'ok');
+  showOTab(group);
+}
+
 // ── v3.2: AI listing helper — writes the title and description, suggests a price.
 // The Worker's listingDraft job looks at up to 3 photos, the linked project, your notes and
 // your own past prices, and searches for similar handmade pieces. You review before saving.
 let lastAIDraft = null;
 const SHOP_PHOTO_PREFIX = SUPABASE_URL + '/storage/v1/object/public/workshop-photos/';
 function listingPriceHistory(excludeId){
-  return listings
+  // v3.3: completed orders count too (made-to-order and custom work); one-of-a-kind pieces are counted by their listing
+  const fromOrders=[];
+  for(const o of orders.filter(o=>o.status==='completed')){
+    for(const it of o.items){
+      const l=it.listingId && listings.find(x=>x.id===it.listingId);
+      if(l && (l.kind==='one_of_a_kind' || l.id===excludeId)) continue;
+      fromOrders.push({ when:o.paidInFullAt||o.updatedAt||o.createdAt||'', line:[itemLine({...it,qty:1}), l?(l.category||'no category'):'custom order', l?LISTING_KINDS[l.kind].label.toLowerCase():'custom', 'sold $'+money2(it.price)+(o.paidInFullAt||o.createdAt?' on '+String(o.paidInFullAt||o.createdAt).slice(0,10):'')].join(' | ').slice(0,200) });
+    }
+  }
+  const fromListings=listings
     .filter(l => l.id!==excludeId && (l.soldPrice!=null || (l.price!=null && l.status!=='draft')))
     .sort((a,b) => (Date.parse(b.soldAt||b.createdAt||'')||0) - (Date.parse(a.soldAt||a.createdAt||'')||0))
     .slice(0,40)
     .map(l => [l.title, l.category||'no category', LISTING_KINDS[l.kind].label.toLowerCase(),
       l.soldPrice!=null ? 'sold $'+l.soldPrice+(l.soldAt?' on '+String(l.soldAt).slice(0,10):'') : (l.priceIsFrom?'listed from $':'listed at $')+l.price
     ].join(' | ').slice(0,200));
+  return [...fromOrders.sort((a,b)=>(Date.parse(b.when)||0)-(Date.parse(a.when)||0)).slice(0,20).map(x=>x.line), ...fromListings].slice(0,40);
 }
 function projectSummaryForAI(p){
   return [p.name, p.desc, p.wood&&('wood: '+p.wood), p.dims&&('size: '+p.dims), (p.tags||[]).length&&('tags: '+p.tags.join(', ')), p.lessons&&('notes: '+p.lessons)]
@@ -3916,6 +4388,7 @@ renderToolList();
 renderInvList();
 renderResList();
 renderListings();   // v3.1
+showSellMode('listings');   // v3.3
 // ════════════════════════════════════════════════════════════════
 // STARTUP — sync from Supabase, with one-time auto-migration from Sheets
 // ════════════════════════════════════════════════════════════════

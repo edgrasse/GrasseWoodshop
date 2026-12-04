@@ -8,8 +8,9 @@
 // v15 — app v3.0 (Dec 3, 2026): Phase 2a, AI through named Worker jobs (Worker Session 10)
 // v16 — app v3.1 (Dec 3, 2026): Phase 2b, Sell tab (shop listings)
 // v17 — app v3.2 (Dec 3, 2026): Phase 2c, AI listing helper (Worker Session 11)
+// v18 — app v3.3 (Dec 3, 2026): Phase 2d, quotes & orders
 
-const CACHE_VERSION = 'egcw-v17';
+const CACHE_VERSION = 'egcw-v18';
 const IMAGE_CACHE = 'egcw-images-v1';
 const APP_SHELL = [
   '/GrasseWoodshop/woodworking-app.html',
