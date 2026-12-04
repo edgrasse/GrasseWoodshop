@@ -524,6 +524,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
   <!-- v3.3: Listings / Orders switch -->
   <div style="display:flex;gap:6px;margin-bottom:10px;">
     <button class="btn btn-sm" id="sellmode-listings" onclick="showSellMode('listings')" style="flex:1;">🏷️ Listings</button>
+    <button class="btn btn-sm" id="sellmode-collections" onclick="showSellMode('collections')" style="flex:1;">🗂️ Collections</button>
     <button class="btn btn-sm" id="sellmode-orders"   onclick="showSellMode('orders')"   style="flex:1;">📋 Orders <span id="ocount-open"></span></button>
   </div>
   <div id="sell-listings">
@@ -552,15 +553,14 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
       <div id="l-ai-box" style="background:#F4EEF9;border:1px solid #D9C8EC;border-radius:10px;padding:10px;margin-bottom:12px;">
         <div style="font-size:13px;font-weight:700;color:var(--purple);margin-bottom:6px;">🤖 AI listing helper</div>
         <div class="form-row" style="margin-bottom:6px;"><textarea id="l-ai-notes" style="min-height:60px;" placeholder="A few notes for the AI: wood, size, finish, what's special about it. Short is fine."></textarea></div>
-        <button class="btn btn-purple btn-sm" id="l-ai-btn" onclick="aiDraftListing(false)">🤖 Write description &amp; suggest price</button>
+        <button class="btn btn-purple btn-sm" id="l-ai-btn" onclick="aiDraftListing()">🤖 Write description &amp; suggest price</button>
         <div style="font-size:11px;color:var(--muted);margin-top:5px;">Looks at up to 3 photos, the linked project and your past prices, and checks similar handmade pieces online. Takes up to a minute.</div>
         <div id="l-ai-result"></div>
       </div>
-      <div class="form-row"><label>What kind of listing?</label>
+      <div class="form-row"><label>Type</label>
         <select id="l-kind" onchange="onListingKindChg()">
-          <option value="one_of_a_kind">🪵 One-of-a-kind piece (sold once)</option>
-          <option value="made_to_order">🔨 Made to order (base price + options)</option>
-          <option value="custom">✍️ Custom request (you quote each one)</option>
+          <option value="product">🪵 Product — something you've made</option>
+          <option value="custom">✍️ Custom work — the customer describes it, you quote</option>
         </select>
         <div id="l-kind-help" style="font-size:11.5px;color:var(--muted);margin-top:4px;"></div>
       </div>
@@ -568,12 +568,23 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
       <div class="form-row"><label>Category</label>
         <select id="l-category" onchange="onListingCatChg()"></select>
       </div>
+      <div class="form-row"><label>Collections <span style="font-weight:400;color:var(--muted);text-transform:none;">(optional — a listing can be in several)</span></label>
+        <div id="l-collections" class="filter-chips" style="margin-bottom:0;"></div>
+      </div>
       <div class="form-row"><label>Description</label><textarea id="l-desc" style="min-height:90px;" placeholder="What it is, the wood, the size, how it's finished, how to care for it..."></textarea></div>
       <div style="display:flex;gap:8px;">
         <div class="form-row" style="flex:1;"><label id="l-price-label">Price ($)</label><input type="number" id="l-price" min="0" step="0.01" inputmode="decimal" placeholder="e.g. 85"></div>
-        <div class="form-row" style="flex:1;"><label>Lead time (days)</label><input type="number" id="l-lead" min="0" max="730" step="1" inputmode="numeric" placeholder="e.g. 14"></div>
+        <div class="form-row" style="flex:1;" id="l-lead-row"><label>Lead time (days)</label><input type="number" id="l-lead" min="0" max="730" step="1" inputmode="numeric" placeholder="e.g. 14" oninput="updateAvailPreview()"></div>
       </div>
       <div class="toggle-row" style="margin-top:-4px;margin-bottom:10px;"><input type="checkbox" id="l-price-from"><label for="l-price-from">Show as a starting price ("from $…")</label></div>
+      <!-- v3.5: availability -->
+      <div id="l-avail-row" style="background:var(--warm);border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-bottom:12px;">
+        <div style="display:flex;gap:10px;align-items:flex-end;">
+          <div class="form-row" style="flex:1;margin-bottom:0;"><label>Ready now (in stock)</label><input type="number" id="l-stock" min="0" max="999" step="1" inputmode="numeric" value="0" oninput="updateAvailPreview()"></div>
+          <div class="toggle-row" style="flex:1.4;margin:0 0 8px;"><input type="checkbox" id="l-remake" onchange="onListingRemakeChg()"><label for="l-remake">I can make more (made to order)</label></div>
+        </div>
+        <div id="l-avail-preview" style="font-size:12px;color:var(--accent);font-weight:600;margin-top:6px;"></div>
+      </div>
       <div style="display:flex;gap:8px;">
         <div class="form-row" style="flex:2;"><label>Delivery</label>
           <select id="l-fulfill">
@@ -592,7 +603,18 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
         <button class="btn btn-secondary btn-sm" onclick="addListingOption()">➕ Add an option (e.g. Wood type, Engraving)</button>
       </div>
 
-      <div class="form-row"><label>Photos <span style="font-weight:400;color:var(--muted);">(the first one is the main photo)</span></label>
+      <!-- v3.5: versions you've made -->
+      <div class="form-row" id="l-versions-row">
+        <label>Versions you've made <span style="font-weight:400;color:var(--muted);text-transform:none;">(each with its own photos, price and stock)</span></label>
+        <div id="l-versions"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" onclick="addListingVersion()">➕ Add a version</button>
+          <select id="l-version-proj" style="flex:1;min-width:160px;" onchange="addListingVersionFromProject(this.value);this.value=''"></select>
+        </div>
+        <input type="file" id="l-vphoto-input" accept="image/*" multiple style="display:none;" onchange="onVersionPhotos(event)">
+      </div>
+
+      <div class="form-row"><label>Main photos <span style="font-weight:400;color:var(--muted);text-transform:none;">(the first one is the main photo)</span></label>
         <div id="l-photos" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px;"></div>
         <div id="l-proj-photos"></div>
         <button class="btn btn-secondary btn-sm" style="margin-top:4px;" onclick="$('l-photo-input').click()">📷 Add photos</button>
@@ -635,6 +657,29 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
     </div>
   </div>
   </div><!-- /sell-listings -->
+
+  <!-- ═══ COLLECTIONS & CATEGORY PAGES (v3.5) ═══ -->
+  <div id="sell-collections" style="display:none;">
+    <div id="csub-list">
+      <p style="font-size:12.5px;color:var(--muted);margin:0 0 10px;line-height:1.5;">What the store will show: each category gets its own page, and collections group listings across categories (a listing can be in several). Add listings to a collection from the listing's form.</p>
+      <div style="display:flex;gap:6px;margin-bottom:10px;"><button class="btn btn-primary btn-sm" onclick="newCollection()">➕ New collection</button></div>
+      <div id="collections-list"></div>
+    </div>
+    <div id="csub-form" style="display:none;">
+      <div class="card">
+        <div class="card-title" id="c-form-title">🗂️ Collection</div>
+        <div class="form-row" id="c-name-row"><label>Name</label><input type="text" id="c-name" maxlength="80"></div>
+        <div class="form-row"><label>Intro for the store page</label><textarea id="c-desc" maxlength="2000" style="min-height:90px;" placeholder="A sentence or two shown at the top of the page"></textarea></div>
+        <div class="form-row"><label>Cover photo</label><div id="c-cover" style="display:flex;flex-wrap:wrap;gap:6px;"></div></div>
+        <div class="form-row"><label>Listings in it</label><div id="c-listings" style="font-size:12.5px;"></div></div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-primary" style="flex:2;" onclick="saveCollection()">💾 Save</button>
+          <button class="btn btn-secondary" style="flex:1;" onclick="cancelCollection()">Cancel</button>
+        </div>
+        <button class="btn btn-sm" id="c-delete-btn" style="margin-top:10px;background:none;color:var(--red);border:1px solid var(--red);" onclick="deleteCollection()">🗑️ Delete collection</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ═══ ORDERS (v3.3) ═══ -->
   <div id="sell-orders" style="display:none;">
@@ -1122,6 +1167,14 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 </div>
 
 <!-- LESSONS MODAL -->
+<!-- v3.5: put a project in the shop -->
+<div class="modal-overlay" id="shop-chooser" style="display:none;" onclick="if(event.target===this)closeShopChooser()">
+  <div class="modal-box">
+    <h3 id="shop-chooser-title">Put in the shop</h3>
+    <div id="shop-chooser-body" style="margin-top:10px;"></div>
+    <button class="btn btn-secondary" style="width:100%;margin-top:12px;" onclick="closeShopChooser()">Cancel</button>
+  </div>
+</div>
 <div class="modal-overlay" id="lessons-modal" style="display:none;">
   <div class="modal-box">
     <h3>🎉 Project Complete!</h3>
@@ -1159,7 +1212,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 const WORKER_URL    = "https://egcw-proxy.ed-53c.workers.dev";
 const SUPABASE_URL  = "https://boousgzchnrrhrlyhday.supabase.co"; // proxied through Worker
 const STORAGE_KEY   = 'egcw_v5'; // bumped to clear duplicate data from previous builds
-const APP_VERSION   = 'v3.4';   // Phase 2e: computer layout, unused-photo cleanup. Needs Worker Session 12
+const APP_VERSION   = 'v3.5';   // Phase 2f: store model (availability, versions, collections). Needs Worker Session 13 + EGCW_4_StoreModel.sql
 
 // ════════════════════════════════════════════════════════════════
 // SHOP LOCATIONS (v2.3) — the ONE list every location dropdown is built from.
@@ -1191,7 +1244,7 @@ function buildLocationSelects(){
   });
 }
 buildLocationSelects();
-const APP_BUILD     = 'Dec 3, 2026';
+const APP_BUILD     = 'Dec 4, 2026';
 
 // ════════════════════════════════════════════════════════════════
 // SIGN-IN (v2.0) — every Worker call carries the login token
@@ -1295,7 +1348,7 @@ async function signOut() {
   }
   clearAuth();
   // Remove this device's saved copy of the workshop data
-  ['_tools', '_projects', '_inv', '_res', '_ctags', '_listings', '_lcats', '_orders'].forEach(k => localStorage.removeItem(STORAGE_KEY + k));   // v3.1: + listings, v3.3: + orders
+  ['_tools', '_projects', '_inv', '_res', '_ctags', '_listings', '_lcats', '_orders', '_collections'].forEach(k => localStorage.removeItem(STORAGE_KEY + k));   // v3.1: + listings, v3.3: + orders, v3.5: + collections
   localStorage.removeItem(OUTBOX_KEY);   // v2.1
   location.reload();
 }
@@ -1351,6 +1404,7 @@ function saveLocal() {
   localStorage.setItem(STORAGE_KEY+'_ctags',    JSON.stringify(customTags));
   localStorage.setItem(STORAGE_KEY+'_listings', JSON.stringify(listings));   // v3.1
   localStorage.setItem(STORAGE_KEY+'_orders',   JSON.stringify(orders));     // v3.3
+  localStorage.setItem(STORAGE_KEY+'_collections', JSON.stringify(collections));   // v3.5
 }
 
 function loadLocal() {
@@ -1359,8 +1413,9 @@ function loadLocal() {
   inventory  = JSON.parse(localStorage.getItem(STORAGE_KEY+'_inv')      || '[]');
   resources  = JSON.parse(localStorage.getItem(STORAGE_KEY+'_res')      || '[]');
   customTags = JSON.parse(localStorage.getItem(STORAGE_KEY+'_ctags')    || '[]');
-  listings   = JSON.parse(localStorage.getItem(STORAGE_KEY+'_listings') || '[]');   // v3.1
+  listings   = JSON.parse(localStorage.getItem(STORAGE_KEY+'_listings') || '[]').map(normalizeListing);   // v3.1; v3.5: older kinds converted
   orders     = JSON.parse(localStorage.getItem(STORAGE_KEY+'_orders')   || '[]');   // v3.3
+  collections = JSON.parse(localStorage.getItem(STORAGE_KEY+'_collections') || '[]');   // v3.5
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -1390,7 +1445,7 @@ async function doSync() {
     const waiting = await flushOutbox();
     if (waiting) { showSyncBanners('pending', waiting); renderAll(); return; }
 
-    const tables = ['projects','tools','maintenance','supplies','resources','listings','orders'];   // v3.1: + listings, v3.3: + orders
+    const tables = ['projects','tools','maintenance','supplies','resources','listings','orders','collections'];   // v3.1: + listings, v3.3: + orders, v3.5: + collections
     const fetches = tables.map(table =>
       workerFetch(WORKER_URL + '/supabase', {
         method: 'POST',
@@ -1419,6 +1474,7 @@ async function doSync() {
     const mData = { rows: all.maintenance.map(o=>[o.id,o.toolid,o.toolname,o.date,o.note]) };
     listings = all.listings.map(listingFromRow);   // v3.1: real numbers and lists, no conversion needed
     orders   = all.orders.map(orderFromRow);       // v3.3
+    collections = all.collections.map(collectionFromRow);   // v3.5
 
     {
       // Build a map of existing local projects to preserve any local-only data
@@ -1572,7 +1628,7 @@ function showStatus(msg, type='', ms=2800) {
 // Table name mapping (same as sheetForType but lowercase for Supabase)
 function tableForSheet(sheetName) {
   return { Projects:'projects', Tools:'tools', Supplies:'supplies',
-           Resources:'resources', Maintenance:'maintenance', Listings:'listings', Orders:'orders' }[sheetName] || sheetName.toLowerCase();
+           Resources:'resources', Maintenance:'maintenance', Listings:'listings', Orders:'orders', Collections:'collections' }[sheetName] || sheetName.toLowerCase();
 }
 
 async function toSupabase(p) {
@@ -1765,6 +1821,7 @@ function renderAll() {
   showPTab(activePTab);
   if($('lsub-form').style.display!=='block') renderListings();   // v3.1
   if($('osub-form').style.display!=='block') renderOrders(); else renderOrderCounts();   // v3.3
+  if(activeSellMode==='collections' && $('csub-form').style.display!=='block') renderCollectionsView();   // v3.5
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -1816,8 +1873,7 @@ function menuItemsFor(id, type) {
       if(p.status==='Planned')     items.push({ icon:'▶',  label:'Start Project',       action:`moveProject(${jsArg(id)},'In Progress')` });
       if(p.status==='In Progress') items.push({ icon:'✅', label:'Mark Complete',        action:`moveProject(${jsArg(id)},'Completed')` });
       if(p.status!=='Idea')        items.push({ icon:'💡', label:'Move to Ideas',        action:`moveProject(${jsArg(id)},'Idea')` });
-      items.push({ icon:'🏷️', label:'List in shop', action:`listFromProject(${jsArg(id)})` });   // v3.1
-      items.push({ icon:'🤖', label:'AI listing',   action:`aiListFromProject(${jsArg(id)})` });   // v3.2
+      items.push({ icon:'🏷️', label:'Put in shop…', action:`openShopChooser(${jsArg(id)})` });   // v3.5 (new / AI / add as a version)
     }
   }
   if(type==='listing'){   // v3.1
@@ -1826,9 +1882,9 @@ function menuItemsFor(id, type) {
       items.push('---');
       if(l.status!=='draft')    items.push({ icon:'📝', label:'Back to drafts', action:`setListingStatus(${jsArg(id)},'draft')` });
       if(l.status==='draft')    items.push({ icon:'🏷️', label:'Mark ready',     action:`setListingStatus(${jsArg(id)},'ready')` });
-      if(l.status!=='sold')     items.push({ icon:'💰', label:'Mark sold',      action:`markListingSold(${jsArg(id)})` });
+      if(l.kind!=='custom' && l.status!=='sold' && l.status!=='archived') items.push({ icon:'💰', label:'Sold one', action:`markListingSold(${jsArg(id)})` });   // v3.5
       if(l.status!=='archived') items.push({ icon:'🗄️', label:'Archive',        action:`setListingStatus(${jsArg(id)},'archived')` });
-      if(l.status!=='archived' && !(l.kind==='one_of_a_kind' && l.status==='sold'))
+      if(l.status!=='archived' && l.status!=='sold')
         items.push({ icon:'📋', label:'New order / quote', action:`orderFromListing(${jsArg(id)})` });   // v3.3
     }
   }
@@ -2453,7 +2509,9 @@ function projectCard(p, type){
     ? `<button class="btn btn-green btn-sm" onclick="event.stopPropagation();moveProject(${id},'In Progress')">▶ Start Project</button>${editBtn}`
     : type==='progress'
     ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();moveProject(${id},'Completed')">✅ Mark Complete</button>${editBtn}`
-    : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();listFromProject(${id})">${listings.some(l=>l.projectId===p.id&&l.status!=='archived')?'🏷️ View listing':'🏷️ List in shop'}</button><button class="btn btn-purple btn-sm" onclick="event.stopPropagation();aiListFromProject(${id})">🤖 AI listing</button>${editBtn}`;   // v3.1 / v3.2
+    : (listingForProject(p.id)
+        ? `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();listFromProject(${id})">🏷️ View listing</button>${editBtn}`
+        : `<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();openShopChooser(${id})">🏷️ Put in shop</button>${editBtn}`);   // v3.5: one entry (new / AI / add as a version)
   const src=safeUrl(p.sourceUrl);
   let photos='';
   if(allLinks.length){
@@ -3601,8 +3659,8 @@ function exportCSV(type) {
     rows = resources.map(r => [r.id, r.ts?new Date(r.ts).toLocaleDateString():'', r.title, r.type, r.url, r.notes, r.ideaNote, r.projectId, r.toolId]);
     filename = 'egcw-resources.csv';
   } else if(type === 'listings') {   // v3.1
-    headers = ['ID','Created','Status','Kind','Title','Category','Price','From price','Lead time (days)','Delivery','Deposit %','Options','Photos','Description','Materials','Materials cost','Hours','Sold price','Sold on','Project ID','Notes'];
-    rows = listings.map(l => [l.id, l.createdAt?new Date(l.createdAt).toLocaleDateString():'', l.status, l.kind, l.title, l.category, l.price??'', l.priceIsFrom?'yes':'', l.leadTimeDays??'', l.fulfillment, l.depositPct, (l.options||[]).map(o=>o.name+': '+(o.choices||[]).map(c=>c.label+(c.add?' +$'+c.add:'')).join('/')).join('; '), (l.photos||[]).join(' | '), l.description, l.materialsNote, l.materialsCost??'', l.hours??'', l.soldPrice??'', l.soldAt?new Date(l.soldAt).toLocaleDateString():'', l.projectId, l.notes]);
+    headers = ['ID','Created','Status','Type','Title','Category','Collections','Price','From price','In stock','Can make more','Availability','Lead time (days)','Delivery','Deposit %','Options','Versions','Photos','Description','Materials','Materials cost','Hours','Last sold price','Last sold on','Project ID','Notes'];
+    rows = listings.map(l => [l.id, l.createdAt?new Date(l.createdAt).toLocaleDateString():'', l.status, l.kind, l.title, l.category, collectionNames(l).join('; '), l.price??'', l.priceIsFrom?'yes':'', l.stockQty||0, l.canRemake?'yes':'no', availabilityText(l), l.leadTimeDays??'', l.fulfillment, l.depositPct, (l.options||[]).map(o=>o.name+': '+(o.choices||[]).map(c=>c.label+(c.add?' +$'+c.add:'')).join('/')).join('; '), (l.versions||[]).map(v=>v.label+(v.price!=null?' $'+v.price:'')+(v.stock?' ('+v.stock+' in stock)':'')).join('; '), (l.photos||[]).join(' | '), l.description, l.materialsNote, l.materialsCost??'', l.hours??'', l.soldPrice??'', l.soldAt?new Date(l.soldAt).toLocaleDateString():'', l.projectId, l.notes]);
     filename = 'egcw-listings.csv';
   } else if(type === 'orders') {   // v3.3
     headers = ['ID','Created','Status','Customer','Email','Phone','Request','Items','Total','Deposit %','Paid','Balance','Deposit paid','Paid in full','Delivery','Ship to','Due','Payment link','Notes'];
@@ -3623,17 +3681,17 @@ async function exportAllCSV() {
 }
 
 // ════════════════════════════════════════════════════════════════
-// SELL — SHOP LISTINGS (v3.1, Phase 2b)
-// One listing per thing you offer. Three kinds: one-of-a-kind (sold once), made to order
-// (base price + options), custom request (you quote). Saved to the Supabase table `listings`
-// with real numbers and lists (not text like the older tables).
+// SELL — SHOP LISTINGS (v3.1, Phase 2b; store model v3.5, Phase 2f)
+// A listing is a product or custom work. A product has availability: how many are ready now
+// (stock) and whether you can make more (made to order). It can show the versions you've made,
+// each with its own photos, price and stock, and appear in any number of collections as well
+// as its category page. Saved to `listings` with real numbers and lists.
 // ════════════════════════════════════════════════════════════════
 const LISTING_CATS = ['Bowls & Turnings','Ornaments','Cutting & Serving Boards','Bourbon Boards','Tables & Furniture',
   'Laser-Etched Art','Custom Etching (Wood & Glass)','Signs','Frames','Other'];
 const LISTING_KINDS = {
-  one_of_a_kind: { label:'One-of-a-kind', icon:'🪵', help:'A finished piece. One price; it is sold once.' },
-  made_to_order: { label:'Made to order',  icon:'🔨', help:'Made after it is ordered. A base price, plus options that add to it.' },
-  custom:        { label:'Custom request', icon:'✍️', help:'The customer describes what they want and you quote it. A "from" price helps set expectations.' },
+  product: { label:'Product',     icon:'🪵', help:'Something you have made. Set how many are ready now and whether you can make more.' },
+  custom:  { label:'Custom work', icon:'✍️', help:'The customer describes what they want and you quote it. A "from" price helps set expectations.' },
 };
 const LISTING_STATUS = { draft:'📝 Draft', ready:'🏷️ Ready', sold:'💰 Sold', archived:'🗄️ Archived' };
 const FULFILL_LABEL = { either:'🚚 Ship or local', ship:'📦 Ship only', local:'📍 Local only' };
@@ -3642,7 +3700,8 @@ const TAG_TO_CAT = { 'Lathe':'Bowls & Turnings', 'Epoxy':'Cutting & Serving Boar
 
 let listings = [];
 let activeLTab = 'draft', activeLCat = '';
-let editingListingId = null, listingOpts = [], listingPhotos = [];
+let editingListingId = null, listingOpts = [], listingPhotos = [], listingVersions = [], listingCols = [];
+let versionPhotoTarget = -1;
 
 // ── numbers: '' → null, anything else must be a number ≥ 0
 function numOrNull(v){ const s=String(v==null?'':v).trim(); if(s==='') return null; const n=Number(s); return isFinite(n)&&n>=0 ? Math.round(n*100)/100 : NaN; }
@@ -3650,20 +3709,50 @@ function numOrNull(v){ const s=String(v==null?'':v).trim(); if(s==='') return nu
 function numField(id){ const el=$(id); if(el && el.validity && el.validity.badInput) return NaN; return numOrNull(el?el.value:''); }
 function fmtMoney(n){ if(n==null||n==='') return ''; const v=Number(n); return '$'+(Number.isInteger(v)?v:v.toFixed(2)); }
 
-// ── server row ⇄ app object
+// ── availability
+const versionStock = l => (l.versions||[]).reduce((s,v)=>s+(Number(v.stock)||0),0);
+const totalStock = l => (Number(l.stockQty)||0) + versionStock(l);
+function availabilityText(l){
+  if(l.kind==='custom') return 'Custom work — quote on request';
+  const n=totalStock(l), lead=l.leadTimeDays!=null?' — about '+l.leadTimeDays+' day'+(l.leadTimeDays==1?'':'s'):'';
+  if(n>0 && l.canRemake) return n+' in stock · more made to order';
+  if(n>0) return n===1 ? 'One of a kind — ready to ship' : n+' in stock';
+  if(l.canRemake) return 'Made to order'+lead;
+  return 'Sold out';
+}
+function versionMinPrice(l){ const ps=(l.versions||[]).map(v=>v.price).filter(p=>p!=null); return ps.length?Math.min(...ps):null; }
+
+// ── server row ⇄ app object (older listings are converted: one-of-a-kind / made to order → product)
+function normalizeVersion(v){
+  v = v && typeof v==='object' ? v : {};
+  const num=x=>x==null||x===''?null:Number(x);
+  return { id:String(v.id||genId()), label:String(v.label||''), photos:(Array.isArray(v.photos)?v.photos:[]).filter(u=>typeof u==='string'),
+    price:num(v.price), stock:Math.max(0,Math.min(999,parseInt(v.stock,10)||0)), projectId:String(v.project_id||v.projectId||''), notes:String(v.notes||'') };
+}
+function normalizeListing(l){
+  if(l.kind==='one_of_a_kind'){ l.kind='product'; l.canRemake=false; l.stockQty=l.status==='sold'?0:Math.max(1,Number(l.stockQty)||0); }
+  else if(l.kind==='made_to_order'){ l.kind='product'; l.canRemake=true; l.stockQty=Number(l.stockQty)||0; }
+  if(!LISTING_KINDS[l.kind]) l.kind='product';
+  if(typeof l.canRemake!=='boolean') l.canRemake=true;
+  l.stockQty=Math.max(0,Math.min(999,parseInt(l.stockQty,10)||0));
+  l.versions=(Array.isArray(l.versions)?l.versions:[]).map(normalizeVersion);
+  l.collections=(Array.isArray(l.collections)?l.collections:[]).filter(x=>typeof x==='string');
+  return l;
+}
 function listingFromRow(o){
   const list = v => Array.isArray(v) ? v : (()=>{ try{ const j=JSON.parse(v||'[]'); return Array.isArray(j)?j:[]; }catch(e){ return []; } })();
   const num = v => v==null||v==='' ? null : Number(v);
-  return {
+  return normalizeListing({
     id:o.id, createdAt:o.created_at||'', updatedAt:o.updated_at||'',
-    kind:LISTING_KINDS[o.kind]?o.kind:'one_of_a_kind', status:LISTING_STATUS[o.status]?o.status:'draft',
+    kind:o.kind, status:LISTING_STATUS[o.status]?o.status:'draft',
     title:o.title||'', description:o.description||'', category:o.category||'', projectId:o.project_id||'',
     price:num(o.price), priceIsFrom:!!o.price_is_from, options:list(o.options), leadTimeDays:o.lead_time_days==null?null:Number(o.lead_time_days),
     photos:list(o.photos).filter(u=>typeof u==='string'), depositPct:o.deposit_pct==null?50:Number(o.deposit_pct),
     fulfillment:FULFILL_LABEL[o.fulfillment]?o.fulfillment:'either',
     materialsNote:o.materials_note||'', materialsCost:num(o.materials_cost), hours:num(o.hours),
-    soldPrice:num(o.sold_price), soldAt:o.sold_at||'', notes:o.notes||''
-  };
+    soldPrice:num(o.sold_price), soldAt:o.sold_at||'', notes:o.notes||'',
+    stockQty:o.stock_qty, canRemake:o.can_remake, versions:list(o.versions), collections:list(o.collections)
+  });
 }
 function listingToRecord(l){
   return {
@@ -3673,10 +3762,17 @@ function listingToRecord(l){
     options:l.options||[], lead_time_days:l.leadTimeDays, photos:l.photos||[],
     deposit_pct:l.depositPct==null?50:l.depositPct, fulfillment:l.fulfillment||'either',
     materials_note:l.materialsNote||'', materials_cost:l.materialsCost, hours:l.hours,
-    sold_price:l.soldPrice, sold_at:l.soldAt||null, notes:l.notes||''
+    sold_price:l.soldPrice, sold_at:l.soldAt||null, notes:l.notes||'',
+    stock_qty:l.stockQty||0, can_remake:!!l.canRemake,
+    versions:(l.versions||[]).map(v=>({ id:v.id, label:v.label, photos:v.photos||[], price:v.price, stock:v.stock||0, project_id:v.projectId||null, notes:v.notes||'' })),
+    collections:l.collections||[]
   };
 }
 function saveListingRecord(l){ toSheet({ action:'save', sheet:'Listings', id:l.id, title:l.title, record:listingToRecord(l) }); }
+// the listing a workshop project is part of (as the listing's project or one of its versions)
+function listingForProject(pid){
+  return listings.find(l=>l.status!=='archived' && (l.projectId===pid || (l.versions||[]).some(v=>v.projectId===pid)));
+}
 
 // ── categories: built-in + any used by a listing + any you added on this device
 function loadListingCats(){ try{ return JSON.parse(localStorage.getItem(STORAGE_KEY+'_lcats')||'[]'); }catch(e){ return []; } }
@@ -3722,27 +3818,33 @@ function renderListings(){
   if(activeLCat && !cats.includes(activeLCat)) activeLCat='';
   $('lfilters').innerHTML=cats.length>1 ? cats.map(c=>`<span class="filter-chip${c===activeLCat?' on':''}" onclick="toggleLCat(${jsArg(c)})">${esc(c)}</span>`).join('') : '';
   if(activeLCat) list=list.filter(l=>(l.category||'Other')===activeLCat);
-  if(q) list=list.filter(l=>[l.title,l.description,l.category,l.notes,l.materialsNote].some(v=>(v||'').toLowerCase().includes(q)));
+  if(q) list=list.filter(l=>[l.title,l.description,l.category,l.notes,l.materialsNote,...(l.versions||[]).map(v=>v.label),...collectionNames(l)].some(v=>(v||'').toLowerCase().includes(q)));
   list=list.slice().sort((a,b)=>listingSortKey(b)-listingSortKey(a));
   if(!list.length){
-    const msg = q||activeLCat ? 'No listings match.' : {draft:'No drafts yet. Tap ➕ New listing, or "🏷️ List in shop" on a completed project.',ready:'Nothing marked ready to sell yet.',sold:'No sales recorded yet.',archived:'Nothing archived.'}[activeLTab];
+    const msg = q||activeLCat ? 'No listings match.' : {draft:'No drafts yet. Tap ➕ New listing, or "🏷️ Put in shop" on a completed project.',ready:'Nothing marked ready to sell yet.',sold:'Nothing sold out yet.',archived:'Nothing archived.'}[activeLTab];
     el.innerHTML=`<div class="empty-state"><div class="ei">🏷️</div><p>${esc(msg)}</p></div>`; return;
   }
   el.innerHTML=list.map(listingCard).join('');
 }
 function toggleLCat(c){ activeLCat = activeLCat===c ? '' : c; renderListings(); }
 function listingPriceText(l){
-  if(l.price==null) return l.kind==='custom' ? 'Quote on request' : 'No price yet';
+  if(l.price==null){
+    const vmin=versionMinPrice(l);
+    if(vmin!=null) return 'from '+fmtMoney(vmin);
+    return l.kind==='custom' ? 'Quote on request' : 'No price yet';
+  }
   return (l.priceIsFrom?'from ':'')+fmtMoney(l.price);
 }
 function listingCard(l){
   const id=jsArg(l.id), k=LISTING_KINDS[l.kind];
-  const photo=safeUrl((l.photos||[])[0]);
+  const photo=safeUrl((l.photos||[])[0] || ((l.versions||[]).find(v=>v.photos&&v.photos[0])||{photos:[]}).photos[0]);
   const optSum=(l.options||[]).filter(o=>o&&o.name).map(o=>esc(o.name)+' ('+((o.choices||[]).length)+')').join(', ');
+  const vs=l.versions||[], cols=collectionNames(l);
   const proj=l.projectId ? projects.find(p=>p.id===l.projectId) : null;
+  const canSellOne = l.kind!=='custom' && l.status==='ready';
   let actions='';
   if(l.status==='draft') actions=`<button class="btn btn-primary btn-sm" onclick="event.stopPropagation();setListingStatus(${id},'ready')">🏷️ Mark ready</button>`;
-  if(l.status==='ready') actions=`<button class="btn btn-green btn-sm" onclick="event.stopPropagation();markListingSold(${id})">💰 Mark sold</button>`;
+  if(canSellOne) actions=`<button class="btn btn-green btn-sm" onclick="event.stopPropagation();markListingSold(${id})">💰 Sold one</button>`;
   if(l.status==='archived') actions=`<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();setListingStatus(${id},'draft')">↩︎ Back to drafts</button>`;
   return `<div class="proj-card" style="cursor:pointer;" onclick="editListing(${id})">
     <div style="display:flex;gap:10px;align-items:flex-start;">
@@ -3752,13 +3854,16 @@ function listingCard(l){
         <div class="proj-card-name">${esc(l.title||'(untitled)')}</div>
         <div class="proj-card-meta">${k.icon} ${esc(k.label)}${l.category?' · '+esc(l.category):''}</div>
         <div style="font-size:14px;font-weight:700;color:var(--accent);margin-top:3px;">${esc(listingPriceText(l))}</div>
-        <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${l.leadTimeDays!=null?'⏱ '+esc(l.leadTimeDays)+' day'+(l.leadTimeDays==1?'':'s')+' · ':''}${esc(FULFILL_LABEL[l.fulfillment]||'')}${l.kind!=='one_of_a_kind'&&l.depositPct?' · '+esc(l.depositPct)+'% down':''}</div>
+        <div style="font-size:11.5px;color:var(--charcoal);margin-top:2px;font-weight:600;">${esc(availabilityText(l))}</div>
+        <div style="font-size:11.5px;color:var(--muted);margin-top:2px;">${esc(FULFILL_LABEL[l.fulfillment]||'')}${(l.canRemake||l.kind==='custom')&&l.depositPct?' · '+esc(l.depositPct)+'% down':''}</div>
       </div>
       ${menuBtn(l.id,'listing')}
     </div>
+    ${vs.length?`<div style="display:flex;gap:4px;margin-top:8px;overflow:hidden;">${vs.slice(0,6).map(v=>{ const u=safeUrl((v.photos||[])[0]); return u?`<img src="${esc(u)}" title="${esc(v.label)}" style="width:40px;height:40px;object-fit:cover;border-radius:6px;border:1px solid var(--border);" onerror="this.style.display='none'">`:''; }).join('')}<span style="font-size:11.5px;color:var(--muted);align-self:center;margin-left:4px;">🧩 ${vs.length} version${vs.length>1?'s':''}${versionStock(l)?' · '+versionStock(l)+' in stock':''}</span></div>`:''}
     ${optSum?`<div style="font-size:12px;color:var(--charcoal);margin-top:6px;">⚙️ Options: ${optSum}</div>`:''}
+    ${cols.length?`<div style="font-size:11.5px;color:var(--purple);margin-top:4px;">🗂️ ${cols.map(esc).join(' · ')}</div>`:''}
     ${proj?`<div style="font-size:11.5px;color:var(--muted);margin-top:4px;">🪵 From project: ${esc(proj.name)}</div>`:''}
-    ${l.status==='sold'?`<div style="font-size:12.5px;font-weight:600;color:var(--green);margin-top:6px;">💰 Sold${l.soldPrice!=null?' for '+esc(fmtMoney(l.soldPrice)):''}${l.soldAt?' · '+esc(new Date(l.soldAt).toLocaleDateString()):''}</div>`:''}
+    ${l.soldPrice!=null||l.soldAt?`<div style="font-size:12px;font-weight:600;color:var(--green);margin-top:6px;">💰 Last sold${l.soldPrice!=null?' for '+esc(fmtMoney(l.soldPrice)):''}${l.soldAt?' · '+esc(new Date(l.soldAt).toLocaleDateString()):''}</div>`:''}
     ${actions?`<div class="proj-actions" style="margin-top:8px;">${actions}<button class="btn btn-secondary btn-sm" onclick="event.stopPropagation();editListing(${id})">✏️ Edit</button></div>`:''}
   </div>`;
 }
@@ -3766,83 +3871,142 @@ function listingCard(l){
 // ── status changes from the list
 function listingReadyProblem(l){
   if(!l.title.trim()) return 'Add a title first.';
-  if(l.price==null && l.kind!=='custom') return 'Add a price before marking it ready.';
+  if(l.kind!=='custom' && l.price==null && versionMinPrice(l)==null) return 'Add a price (or price a version) before marking it ready.';
+  if(l.kind!=='custom' && !l.canRemake && totalStock(l)===0) return 'Nothing is in stock and it can\'t be made again — add stock or tick "I can make more".';
   return '';
 }
 function setListingStatus(id, status){
   const l=listings.find(x=>x.id===id); if(!l) return;
-  if(status==='ready'){ const why=listingReadyProblem(l); if(why){ showStatus('⚠️ '+why,'err',4000); editListing(id); return; } }
-  l.status=status; if(status!=='sold'){ l.soldPrice=null; l.soldAt=''; }
+  if(status==='ready'){ const why=listingReadyProblem(l); if(why){ showStatus('⚠️ '+why,'err',4500); editListing(id); return; } }
+  l.status=status;
   saveLocal(); saveListingRecord(l);
   showStatus('✅ Moved to '+LISTING_STATUS[status],'ok');
   renderListings(); renderAllPLists();
 }
+// record a sale made outside an order (e.g. at a craft fair): one from stock if there is general
+// stock, otherwise a made-to-order sale. A piece that can't be made again sells out at 0.
 function markListingSold(id){
   const l=listings.find(x=>x.id===id); if(!l) return;
-  const ans=prompt('What did "'+l.title+'" sell for? ($)', l.price!=null?String(l.price):'');
+  const ans=prompt('Sold one "'+l.title+'" — for how much? ($)', l.price!=null?String(l.price):'');
   if(ans===null) return;
   const n=numOrNull(ans);
   if(Number.isNaN(n)){ showStatus('⚠️ Enter the price as a number, e.g. 85','err',4000); return; }
-  l.status='sold'; l.soldPrice=n; l.soldAt=new Date().toISOString();
+  if(l.stockQty>0) l.stockQty--;
+  l.soldPrice=n; l.soldAt=new Date().toISOString();
+  const soldOut = !l.canRemake && totalStock(l)===0;
+  if(soldOut) l.status='sold';
   saveLocal(); saveListingRecord(l);
-  showStatus('💰 Marked sold'+(n!=null?' for '+fmtMoney(n):''),'ok');
-  renderListings();
+  showStatus('💰 Sale recorded'+(n!=null?' — '+fmtMoney(n):'')+(soldOut?' · sold out':l.stockQty||versionStock(l)?' · '+totalStock(l)+' left in stock':''),'ok',4000);
+  renderListings(); renderAllPLists();
 }
 
 // ── form
 function onListingKindChg(){
+  if(!LISTING_KINDS[$('l-kind').value]) $('l-kind').value='product';
   const k=$('l-kind').value;
   $('l-kind-help').textContent=LISTING_KINDS[k].help;
-  $('l-options-row').style.display = k==='one_of_a_kind' ? 'none' : 'block';
-  $('l-price-label').textContent = k==='made_to_order' ? 'Base price ($)' : k==='custom' ? 'Starting price ($, optional)' : 'Price ($)';
+  $('l-avail-row').style.display = k==='custom' ? 'none' : 'block';
+  $('l-versions-row').style.display = k==='custom' ? 'none' : 'block';
   if(k==='custom' && !editingListingId) $('l-price-from').checked=true;
+  onListingRemakeChg();
+}
+function onListingRemakeChg(){
+  const k=$('l-kind').value, remake = k==='custom' || $('l-remake').checked;
+  $('l-options-row').style.display = remake ? 'block' : 'none';
+  $('l-lead-row').style.visibility = remake ? 'visible' : 'hidden';
+  $('l-price-label').textContent = k==='custom' ? 'Starting price ($, optional)' : remake ? 'Base price ($)' : 'Price ($)';
+  updateAvailPreview();
+}
+function updateAvailPreview(){
+  const el=$('l-avail-preview'); if(!el) return;
+  const stock=parseInt($('l-stock').value,10);
+  const l={ kind:$('l-kind').value, stockQty:isFinite(stock)&&stock>0?stock:0, canRemake:$('l-remake').checked, versions:listingVersions,
+    leadTimeDays:numOrNull($('l-lead').value) };
+  el.textContent='Shop shows: '+availabilityText(l);
 }
 function onListingStatusChg(){ $('l-sold-row').style.visibility = $('l-status').value==='sold' ? 'visible' : 'hidden'; }
-function fillListingProjects(selected){
-  const sel=$('l-project'); if(!sel) return;
+function projectOptionsHtml(){
   const order={'Completed':0,'In Progress':1,'Planned':2,'Idea':3};
   const ps=projects.slice().sort((a,b)=>((order[a.status]??4)-(order[b.status]??4)) || (a.name||'').localeCompare(b.name||''));
-  sel.innerHTML='<option value="">— None —</option>'+ps.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}${p.status!=='Completed'?' ('+esc(p.status)+')':''}</option>`).join('');
+  return ps.map(p=>`<option value="${esc(p.id)}">${esc(p.name)}${p.status!=='Completed'?' ('+esc(p.status)+')':''}</option>`).join('');
+}
+function fillListingProjects(selected){
+  const sel=$('l-project'); if(!sel) return;
+  sel.innerHTML='<option value="">— None —</option>'+projectOptionsHtml();
   sel.value=selected||'';
+  const vs=$('l-version-proj'); if(vs) vs.innerHTML='<option value="">🧩 Add a version from a project…</option>'+projectOptionsHtml();
 }
 function openListingForm(l){
   if(activeSellMode!=='listings') showSellMode('listings');   // v3.3
+  l=normalizeListing({ ...l });
   editingListingId = l.id && listings.some(x=>x.id===l.id) ? l.id : null;
   $('l-form-title').textContent = editingListingId ? '✏️ Edit listing' : '➕ New listing';
-  $('l-kind').value=l.kind||'one_of_a_kind';
+  $('l-kind').value=l.kind;
   $('l-title').value=l.title||''; $('l-desc').value=l.description||'';
   fillListingCatSelect(l.category||'');
   $('l-price').value=l.price==null?'':l.price; $('l-price-from').checked=!!l.priceIsFrom;
   $('l-lead').value=l.leadTimeDays==null?'':l.leadTimeDays;
+  $('l-stock').value=l.stockQty||0; $('l-remake').checked=!!l.canRemake;
   $('l-fulfill').value=l.fulfillment||'either'; $('l-deposit').value=l.depositPct==null?50:l.depositPct;
   $('l-mat-note').value=l.materialsNote||''; $('l-mat-cost').value=l.materialsCost==null?'':l.materialsCost; $('l-hours').value=l.hours==null?'':l.hours;
   $('l-notes').value=l.notes||''; $('l-status').value=l.status||'draft'; $('l-sold-price').value=l.soldPrice==null?'':l.soldPrice;
   listingOpts=JSON.parse(JSON.stringify(l.options||[])); listingPhotos=(l.photos||[]).slice();
+  listingVersions=JSON.parse(JSON.stringify(l.versions||[])); listingCols=(l.collections||[]).slice();
   fillListingProjects(l.projectId||'');
   $('l-form-title').dataset.createdAt = l.createdAt||'';
   $('l-form-title').dataset.soldAt = l.soldAt||'';
   $('l-ai-notes').value=''; $('l-ai-result').innerHTML=''; lastAIDraft=null;   // v3.2
   onListingKindChg(); onListingStatusChg(); renderListingOpts(); renderListingPhotos(); renderListingProjPhotos();
+  renderListingVersions(); renderListingCollections();
   $('lsub-list').style.display='none'; $('lsub-form').style.display='block';
   window.scrollTo(0,0);
 }
-function newListing(){ openListingForm({ status:activeLTab==='ready'?'ready':'draft' }); }
+function newListing(){ openListingForm({ kind:'product', canRemake:true, stockQty:0, status:activeLTab==='ready'?'ready':'draft' }); }
 function editListing(id){ const l=listings.find(x=>x.id===id); if(l) openListingForm(l); }
 function cancelListing(){ editingListingId=null; $('lsub-form').style.display='none'; $('lsub-list').style.display='block'; renderListings(); }
 
-// "🏷️ List in shop" from a workshop project
+// ── from a workshop project ("🏷️ Put in shop")
+function projectPhotos(p){ return (p.driveLinks||[p.driveLink]).filter(Boolean); }
 function listFromProject(pid){
   const p=projects.find(x=>x.id===pid); if(!p) return;
   showTab('sell');
-  const existing=listings.find(l=>l.projectId===pid && l.status!=='archived');
-  if(existing){ showLTab(existing.status); editListing(existing.id); showStatus('This project is already listed — opening it','ok'); return; }
+  const existing=listingForProject(pid);
+  if(existing){ showLTab(existing.status); editListing(existing.id); showStatus('This project is already in the shop — opening its listing','ok'); return; }
   showLTab('draft');
   const cat=(p.tags||[]).map(t=>TAG_TO_CAT[t]).find(Boolean)||'';
+  // most finished pieces can be made again but aren't on hand — change the stock if you have one
   openListingForm({
-    kind:'one_of_a_kind', status:'draft', title:p.name||'', description:p.desc||'', category:cat, projectId:p.id,
-    photos:(p.driveLinks||[p.driveLink]).filter(Boolean), materialsNote:p.wood?'Wood: '+p.wood:''
+    kind:'product', canRemake:true, stockQty:0, status:'draft', title:p.name||'', description:p.desc||'', category:cat, projectId:p.id,
+    photos:projectPhotos(p), materialsNote:p.wood?'Wood: '+p.wood:''
   });
 }
+function addProjectAsVersion(pid, lid){
+  const p=projects.find(x=>x.id===pid), l=listings.find(x=>x.id===lid); if(!p||!l) return;
+  showTab('sell'); showLTab(l.status); editListing(lid);
+  if(listingVersions.some(v=>v.projectId===pid)){ showStatus('That project is already a version of this listing','ok'); return; }
+  listingVersions.push(normalizeVersion({ label:[p.wood,p.name].filter(Boolean).join(' — ').slice(0,80), photos:projectPhotos(p), price:null, stock:0, projectId:pid }));
+  renderListingVersions(); updateAvailPreview();
+  $('l-versions-row').scrollIntoView({ block:'center' });
+  showStatus('🧩 Added as a version — set its price and stock, then Save','ok',4000);
+}
+
+// ── "Put in shop" chooser on a project
+function openShopChooser(pid){
+  const p=projects.find(x=>x.id===pid); if(!p) return;
+  const prods=listings.filter(l=>l.kind!=='custom' && l.status!=='archived').sort((a,b)=>a.title.localeCompare(b.title));
+  const linked=listingForProject(pid);
+  $('shop-chooser-title').textContent='Put "'+p.name+'" in the shop';
+  $('shop-chooser-body').innerHTML=`
+    ${linked?`<div style="font-size:12.5px;margin-bottom:10px;">Already in the shop: <a href="#" onclick="closeShopChooser();listFromProject(${jsArg(pid)});return false;"><b>${esc(linked.title)}</b></a></div>`:''}
+    <button class="btn btn-primary" style="width:100%;margin-bottom:8px;" onclick="closeShopChooser();listFromProject(${jsArg(pid)})">➕ New listing</button>
+    <button class="btn btn-purple" style="width:100%;margin-bottom:12px;" onclick="closeShopChooser();aiListFromProject(${jsArg(pid)})">🤖 New listing with AI help</button>
+    <div style="font-size:12.5px;font-weight:600;margin-bottom:6px;">🧩 Or add it as a version of a listing:</div>
+    ${prods.length?`<div style="display:flex;gap:6px;"><select id="shop-chooser-listing" style="flex:1;">${prods.map(l=>`<option value="${esc(l.id)}">${esc(l.title)}</option>`).join('')}</select>
+      <button class="btn btn-secondary btn-sm" onclick="const v=$('shop-chooser-listing').value;closeShopChooser();addProjectAsVersion(${jsArg(pid)},v)">Add</button></div>`
+      :`<div style="font-size:12px;color:var(--muted);">No product listings yet.</div>`}`;
+  $('shop-chooser').style.display='flex';
+}
+function closeShopChooser(){ $('shop-chooser').style.display='none'; }
 
 // options editor: [{name, choices:[{label, add}]}]
 function renderListingOpts(){
@@ -3878,6 +4042,61 @@ function cleanListingOpts(){
   return { options:out };
 }
 
+// versions editor: [{id, label, photos[], price, stock, projectId, notes}]
+function renderListingVersions(){
+  const el=$('l-versions'); if(!el) return;
+  el.innerHTML=listingVersions.map((v,i)=>{
+    const proj=v.projectId && projects.find(p=>p.id===v.projectId);
+    return `<div style="border:1px solid var(--border);border-radius:8px;padding:8px;margin-bottom:8px;background:var(--warm);">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+        ${(v.photos||[]).map((u,j)=>{ const s=safeUrl(u); return s?`<div style="position:relative;"><img src="${esc(s)}" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border);"><button onclick="listingVersions[${i}].photos.splice(${j},1);renderListingVersions()" title="Remove" style="position:absolute;top:1px;right:1px;border:none;border-radius:50%;width:18px;height:18px;background:rgba(0,0,0,0.6);color:white;font-size:10px;cursor:pointer;">✕</button></div>`:''; }).join('')}
+        <button class="btn btn-secondary btn-sm" style="height:56px;" onclick="versionPhotoTarget=${i};$('l-vphoto-input').click()">📷 Photo</button>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        <input type="text" value="${esc(v.label)}" maxlength="80" placeholder="What's different, e.g. Walnut &amp; cherry" oninput="listingVersions[${i}].label=this.value" style="flex:1;">
+        <button class="btn btn-secondary btn-sm" title="Remove version" onclick="listingVersions.splice(${i},1);renderListingVersions();updateAvailPreview()">🗑️</button>
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;margin-top:6px;">
+        <span style="font-size:12px;color:var(--muted);">Price $</span>
+        <input type="number" value="${v.price==null?'':esc(v.price)}" min="0" step="0.01" inputmode="decimal" placeholder="—" style="width:80px;" oninput="listingVersions[${i}].price=this.value===''?null:(isFinite(Number(this.value))&&Number(this.value)>=0?Number(this.value):NaN)">
+        <span style="font-size:12px;color:var(--muted);">In stock</span>
+        <input type="number" value="${esc(v.stock||0)}" min="0" max="999" step="1" inputmode="numeric" style="width:60px;" oninput="listingVersions[${i}].stock=this.value===''?0:Number(this.value);updateAvailPreview()">
+      </div>
+      ${proj?`<div style="font-size:11px;color:var(--muted);margin-top:4px;">🪵 From project: ${esc(proj.name)}</div>`:''}
+    </div>`;
+  }).join('') || `<div style="font-size:12px;color:var(--muted);margin-bottom:6px;">None yet. Add the versions you've made so customers can see the variety and ask for one like it.</div>`;
+}
+function addListingVersion(){ listingVersions.push(normalizeVersion({ label:'', photos:[], price:null, stock:0 })); renderListingVersions(); }
+function addListingVersionFromProject(pid){
+  const p=projects.find(x=>x.id===pid); if(!p) return;
+  if(listingVersions.some(v=>v.projectId===pid)){ showStatus('That project is already a version','ok'); return; }
+  listingVersions.push(normalizeVersion({ label:[p.wood,p.name].filter(Boolean).join(' — ').slice(0,80), photos:projectPhotos(p), price:null, stock:0, projectId:pid }));
+  renderListingVersions(); updateAvailPreview();
+}
+async function onVersionPhotos(ev){
+  const files=[...(ev.target.files||[])]; ev.target.value='';
+  const v=listingVersions[versionPhotoTarget]; if(!files.length||!v) return;
+  let done=0;
+  for(const f of files){
+    try{ showStatus('⏳ Uploading photo '+(done+1)+' of '+files.length+'...',''); v.photos.push(await uploadToSupabaseStorage(f,'projects')); done++; renderListingVersions(); }
+    catch(e){ console.warn('Version photo upload failed:',e); showStatus('⚠️ Photo upload failed'+(done?' after '+done:'')+' — try again','err',5000); return; }
+  }
+  showStatus('✅ '+done+' photo'+(done>1?'s':'')+' added','ok');
+}
+function cleanListingVersions(){
+  const out=[];
+  for(const v of listingVersions){
+    const label=String(v.label||'').trim().replace(/\s+/g,' ').slice(0,80);
+    if(!label && !(v.photos||[]).length) continue;   // empty row
+    if(!label) return { error:'Give every version a short name (e.g. "Walnut & cherry").' };
+    if(v.price!=null && !(isFinite(v.price) && v.price>=0)) return { error:'Version "'+label+'": the price must be a number (0 or more).' };
+    const stock=Number(v.stock);
+    if(!Number.isInteger(stock) || stock<0 || stock>999) return { error:'Version "'+label+'": in stock must be a whole number, 0–999.' };
+    out.push({ ...v, label, price:v.price==null?null:Math.round(v.price*100)/100, stock });
+  }
+  return { versions:out };
+}
+
 // photos: chosen list (first = main), plus the linked project's photos to pick from
 function renderListingPhotos(){
   const el=$('l-photos'); if(!el) return;
@@ -3892,7 +4111,7 @@ function renderListingPhotos(){
 function renderListingProjPhotos(){
   const el=$('l-proj-photos'); if(!el) return;
   const p=projects.find(x=>x.id===$('l-project').value);
-  const avail=p?(p.driveLinks||[p.driveLink]).filter(u=>u && !listingPhotos.includes(u)).map(safeUrl).filter(Boolean):[];
+  const avail=p?projectPhotos(p).filter(u=>!listingPhotos.includes(u)).map(safeUrl).filter(Boolean):[];
   el.innerHTML=avail.length?`<div style="font-size:11.5px;color:var(--muted);margin:4px 0;">Tap to add from "${esc(p.name)}":</div>
     <div style="display:flex;flex-wrap:wrap;gap:6px;">${avail.map(u=>`<img src="${esc(u)}" onclick="listingPhotos.push(${jsArg(u)});renderListingPhotos();renderListingProjPhotos()" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px dashed var(--border);cursor:pointer;opacity:0.85;">`).join('')}</div>`:'';
 }
@@ -3910,14 +4129,18 @@ async function onListingPhotos(ev){
 function saveListing(){
   const title=gv('l-title').replace(/\s+/g,' ');
   if(!title){ showStatus('⚠️ Add a title','err'); $('l-title').focus(); return; }
-  const price=numField('l-price'), lead=numField('l-lead'), dep=numField('l-deposit');
+  const price=numField('l-price'), lead=numField('l-lead'), dep=numField('l-deposit'), stock=numField('l-stock');
   const matCost=numField('l-mat-cost'), hours=numField('l-hours'), sold=numField('l-sold-price');
   if([price,matCost,hours,sold].some(Number.isNaN)){ showStatus('⚠️ Prices and hours must be numbers (0 or more)','err',4000); return; }
   if(Number.isNaN(lead) || (lead!=null && (!Number.isInteger(lead) || lead>730))){ showStatus('⚠️ Lead time must be whole days, 0–730','err',4000); return; }
   if(Number.isNaN(dep) || (dep!=null && dep>100)){ showStatus('⚠️ Deposit must be 0–100%','err',4000); return; }
   const kind=$('l-kind').value;
-  const opts = kind==='one_of_a_kind' ? { options:[] } : cleanListingOpts();
+  if(kind!=='custom' && (Number.isNaN(stock) || (stock!=null && (!Number.isInteger(stock) || stock>999)))){ showStatus('⚠️ In stock must be a whole number, 0–999','err',4000); return; }
+  const canRemake = kind==='custom' ? true : $('l-remake').checked;
+  const opts = canRemake ? cleanListingOpts() : { options:[] };
   if(opts.error){ showStatus('⚠️ '+opts.error,'err',4500); return; }
+  const vers = kind==='custom' ? { versions:[] } : cleanListingVersions();
+  if(vers.error){ showStatus('⚠️ '+vers.error,'err',4500); return; }
   const cat=$('l-category').value==='__new' ? '' : $('l-category').value;
   const status=$('l-status').value;
   const l={
@@ -3927,19 +4150,124 @@ function saveListing(){
     price, priceIsFrom:$('l-price-from').checked, options:opts.options, leadTimeDays:lead,
     photos:listingPhotos.slice(), depositPct:dep==null?50:dep, fulfillment:$('l-fulfill').value,
     materialsNote:$('l-mat-note').value.trim(), materialsCost:matCost, hours, notes:$('l-notes').value.trim(),
-    soldPrice: status==='sold' ? sold : null,
-    soldAt: status==='sold' ? ($('l-form-title').dataset.soldAt || new Date().toISOString()) : '',
+    stockQty: kind==='custom' ? 0 : (stock||0), canRemake, versions:vers.versions,
+    collections: listingCols.filter(id=>collections.some(c=>c.id===id)),
+    soldPrice: sold,
+    soldAt: sold!=null ? ($('l-form-title').dataset.soldAt || new Date().toISOString()) : '',
   };
   if(status==='ready'){ const why=listingReadyProblem(l); if(why){ showStatus('⚠️ '+why+' (or save it as a draft)','err',4500); return; } }
   const idx=listings.findIndex(x=>x.id===l.id);
   if(idx>=0) listings[idx]={ ...listings[idx], ...l }; else listings.push(l);
   saveLocal(); saveListingRecord(l);
   editingListingId=null;
-  renderAllPLists();   // the project card's "List in shop" / "View listing" button
+  renderAllPLists();   // the project card's "Put in shop" / "View listing" button
   showStatus((idx>=0?'✅ Listing updated':'✅ Listing saved')+(status!==activeLTab?' — it\'s in '+LISTING_STATUS[status]:''),'ok');
   showLTab(status);
 }
 
+// ════════════════════════════════════════════════════════════════
+// COLLECTIONS & CATEGORY PAGES (v3.5) — what the store will show
+// A collection (e.g. "Bourbon Gifts") is any group of listings; a listing can be in several.
+// Each category also gets a page; here you write the short intro shown at its top.
+// Saved to the Supabase table `collections` (kind = collection | category).
+// ════════════════════════════════════════════════════════════════
+let collections = [], editingCollectionId = null;
+function collectionFromRow(o){
+  return { id:o.id, createdAt:o.created_at||'', kind:o.kind==='category'?'category':'collection', name:o.name||'',
+    description:o.description||'', photo:o.photo||'', sortOrder:Number(o.sort_order)||0, active:o.active!==false };
+}
+function collectionToRecord(c){
+  return { id:c.id, created_at:c.createdAt||new Date().toISOString(), kind:c.kind, name:c.name, description:c.description||'',
+    photo:c.photo||'', sort_order:c.sortOrder||0, active:c.active!==false };
+}
+function saveCollectionRecord(c){ toSheet({ action:'save', sheet:'Collections', id:c.id, title:c.name, record:collectionToRecord(c) }); }
+const userCollections = () => collections.filter(c=>c.kind==='collection').sort((a,b)=>a.name.localeCompare(b.name));
+function collectionNames(l){ return (l.collections||[]).map(id=>(collections.find(c=>c.id===id)||{}).name).filter(Boolean); }
+function renderListingCollections(){
+  const el=$('l-collections'); if(!el) return;
+  el.innerHTML=userCollections().map(c=>`<span class="filter-chip${listingCols.includes(c.id)?' on':''}" onclick="toggleListingCol(${jsArg(c.id)})">${listingCols.includes(c.id)?'✓ ':''}${esc(c.name)}</span>`).join('')
+    +`<span class="filter-chip" onclick="newCollectionFromForm()">＋ New collection</span>`;
+}
+function toggleListingCol(id){ const i=listingCols.indexOf(id); if(i>=0) listingCols.splice(i,1); else listingCols.push(id); renderListingCollections(); }
+function createCollection(name){
+  name=String(name||'').trim().replace(/\s+/g,' ').slice(0,80);
+  if(!name) return null;
+  const existing=collections.find(c=>c.kind==='collection' && c.name.toLowerCase()===name.toLowerCase());
+  if(existing) return existing;
+  const c={ id:genId(), createdAt:new Date().toISOString(), kind:'collection', name, description:'', photo:'', sortOrder:0, active:true };
+  collections.push(c); saveLocal(); saveCollectionRecord(c);
+  return c;
+}
+function newCollectionFromForm(){
+  const c=createCollection(prompt('Name of the new collection (e.g. Bourbon Gifts):'));
+  if(!c) return;
+  if(!listingCols.includes(c.id)) listingCols.push(c.id);
+  renderListingCollections();
+  showStatus('🗂️ "'+c.name+'" — this listing will be in it once you save','ok');
+}
+// the Collections screen
+function renderCollectionsView(){
+  const el=$('collections-list'); if(!el) return;
+  const cnt=id=>listings.filter(l=>l.status!=='archived' && (l.collections||[]).includes(id)).length;
+  const cols=userCollections();
+  const cats=allListingCats().filter(c=>listings.some(l=>l.category===c) || collections.some(x=>x.kind==='category'&&x.name===c));
+  const catRow=name=>collections.find(x=>x.kind==='category' && x.name===name);
+  const card=(title,sub,desc,onEdit,extra='')=>`<div class="proj-card" style="cursor:pointer;" onclick="${onEdit}">
+      <div class="proj-card-name">${esc(title)}</div>
+      <div class="proj-card-meta">${esc(sub)}</div>
+      <div style="font-size:12.5px;color:${desc?'var(--charcoal)':'var(--muted)'};margin-top:4px;">${desc?esc(desc.length>140?desc.slice(0,137)+'…':desc):'No intro yet — tap to write one'}</div>${extra}</div>`;
+  el.innerHTML=`<div style="font-size:13px;font-weight:700;margin:4px 0 8px;">🗂️ Your collections</div>
+    ${cols.length?cols.map(c=>card(c.name, cnt(c.id)+' listing'+(cnt(c.id)===1?'':'s'), c.description, `editCollection(${jsArg(c.id)})`)).join('')
+      :`<div class="empty-state" style="padding:14px;"><p>No collections yet. A collection groups listings across categories, like "Bourbon Gifts".</p></div>`}
+    <div style="font-size:13px;font-weight:700;margin:16px 0 8px;">📁 Category pages</div>
+    ${cats.length?cats.map(n=>{ const r=catRow(n), k=listings.filter(l=>l.status!=='archived'&&l.category===n).length; return card(n, k+' listing'+(k===1?'':'s'), r?r.description:'', `editCategoryPage(${jsArg(n)})`); }).join('')
+      :`<div class="empty-state" style="padding:14px;"><p>Categories appear here once a listing uses one.</p></div>`}`;
+}
+function newCollection(){ const c=createCollection(prompt('Name of the new collection (e.g. Bourbon Gifts):')); if(c){ renderCollectionsView(); editCollection(c.id); } }
+function openCollectionForm(c, isCategory){
+  editingCollectionId=c.id;
+  $('c-form-title').textContent = isCategory ? '📁 Category page: '+c.name : '🗂️ Collection';
+  $('c-name').value=c.name; $('c-name').disabled=!!isCategory; $('c-name-row').style.display=isCategory?'none':'block';
+  $('c-desc').value=c.description||'';
+  $('c-delete-btn').style.display=isCategory?'none':'inline-block';
+  // cover photo: main photos of the listings in it
+  const ls=listings.filter(l=>l.status!=='archived' && (isCategory ? l.category===c.name : (l.collections||[]).includes(c.id)));
+  const photos=[...new Set(ls.map(l=>(l.photos||[])[0]).filter(Boolean))].map(safeUrl).filter(Boolean);
+  $('c-cover').innerHTML=photos.length?photos.map(u=>`<img src="${esc(u)}" onclick="$('c-cover').dataset.sel=${jsArg(u)};[...$('c-cover').children].forEach(i=>i.style.outline='');this.style.outline='3px solid var(--accent)'" style="width:64px;height:64px;object-fit:cover;border-radius:6px;cursor:pointer;${u===c.photo?'outline:3px solid var(--accent);':''}">`).join('')
+    :'<div style="font-size:12px;color:var(--muted);">Photos appear here once listings with photos are in it.</div>';
+  $('c-cover').dataset.sel=c.photo||'';
+  $('c-listings').innerHTML=ls.length?ls.map(l=>esc(l.title)).join(' · '):'<span style="color:var(--muted);">No listings yet — add them from each listing\'s form.</span>';
+  $('csub-list').style.display='none'; $('csub-form').style.display='block';
+  $('c-form-title').dataset.kind = isCategory ? 'category' : 'collection';
+}
+function editCollection(id){ const c=collections.find(x=>x.id===id); if(c) openCollectionForm(c,false); }
+function editCategoryPage(name){
+  const c=collections.find(x=>x.kind==='category'&&x.name===name) || { id:'', kind:'category', name, description:'', photo:'' };
+  openCollectionForm(c,true);
+}
+function cancelCollection(){ editingCollectionId=null; $('csub-form').style.display='none'; $('csub-list').style.display='block'; renderCollectionsView(); }
+function saveCollection(){
+  const isCat=$('c-form-title').dataset.kind==='category';
+  let c=collections.find(x=>x.id===editingCollectionId);
+  const name=isCat ? $('c-form-title').textContent.replace('📁 Category page: ','') : gv('c-name').replace(/\s+/g,' ').slice(0,80);
+  if(!name){ showStatus('⚠️ Add a name','err'); return; }
+  if(!isCat && collections.some(x=>x.kind==='collection' && x.id!==editingCollectionId && x.name.toLowerCase()===name.toLowerCase())){ showStatus('⚠️ There is already a collection called "'+name+'"','err',4000); return; }
+  if(!c){ c={ id:genId(), createdAt:new Date().toISOString(), kind:isCat?'category':'collection', name, description:'', photo:'', sortOrder:0, active:true }; collections.push(c); }
+  c.name=name; c.description=$('c-desc').value.trim().slice(0,2000); c.photo=$('c-cover').dataset.sel||'';
+  saveLocal(); saveCollectionRecord(c);
+  showStatus('✅ Saved','ok');
+  cancelCollection();
+}
+function deleteCollection(){
+  const c=collections.find(x=>x.id===editingCollectionId); if(!c) return;
+  const ls=listings.filter(l=>(l.collections||[]).includes(c.id));
+  if(!confirm('Delete the collection "'+c.name+'"?\n\nThe '+ls.length+' listing'+(ls.length===1?'':'s')+' in it are kept — they just won\'t be in this collection.')) return;
+  for(const l of ls){ l.collections=l.collections.filter(x=>x!==c.id); saveListingRecord(l); }
+  collections=collections.filter(x=>x.id!==c.id);
+  saveLocal(); toSheet({ action:'delete', sheet:'Collections', id:c.id, title:c.name });
+  showStatus('🗑️ Collection deleted','ok');
+  cancelCollection(); renderListings();
+}
 
 // ════════════════════════════════════════════════════════════════
 // SELL — QUOTES & ORDERS (v3.3, Phase 2d)
@@ -3969,7 +4297,8 @@ function orderFromRow(o){
     request:o.request||'',
     items:list(o.items).filter(i=>i&&typeof i==='object').map(i=>({ listingId:i.listing_id||'', title:String(i.title||''),
       options:Array.isArray(i.options)?i.options.map(x=>({ name:String(x&&x.name||''), choice:String(x&&x.choice||''), add:Number(x&&x.add)||0 })):[],
-      qty:Number(i.qty)||1, price:Number(i.price)||0 })),
+      qty:Number(i.qty)||1, price:Number(i.price)||0,
+      versionId:String(i.version_id||''), fromStock:i.from_stock===undefined||i.from_stock===null?undefined:!!i.from_stock })),   // v3.5
     total:num(o.total), depositPct:o.deposit_pct==null?50:Number(o.deposit_pct), amountPaid:Number(o.amount_paid)||0,
     depositPaidAt:o.deposit_paid_at||'', paidInFullAt:o.paid_in_full_at||'',
     fulfillment:o.fulfillment==='ship'||o.fulfillment==='local'?o.fulfillment:'', shipAddress:o.ship_address||'',
@@ -3982,7 +4311,7 @@ function orderToRecord(o){
     id:o.id, created_at:o.createdAt||new Date().toISOString(), status:o.status,
     customer_name:o.customerName, customer_email:o.customerEmail||'', customer_phone:o.customerPhone||'',
     request:o.request||'',
-    items:(o.items||[]).map(i=>({ listing_id:i.listingId||null, title:i.title, options:i.options||[], qty:i.qty, price:i.price })),
+    items:(o.items||[]).map(i=>({ listing_id:i.listingId||null, title:i.title, options:i.options||[], qty:i.qty, price:i.price, version_id:i.versionId||null, from_stock:i.fromStock===undefined?null:!!i.fromStock })),   // v3.5
     total:o.total, deposit_pct:o.depositPct==null?50:o.depositPct, amount_paid:o.amountPaid||0,
     deposit_paid_at:o.depositPaidAt||null, paid_in_full_at:o.paidInFullAt||null,
     fulfillment:o.fulfillment||null, ship_address:o.shipAddress||'', due_date:o.dueDate||null,
@@ -4008,10 +4337,11 @@ function addDaysISO(days){ const d=new Date(); d.setDate(d.getDate()+days); retu
 // ── Listings / Orders switch
 function showSellMode(mode){
   activeSellMode=mode;
-  $('sell-listings').style.display = mode==='listings' ? 'block' : 'none';
-  $('sell-orders').style.display   = mode==='orders'   ? 'block' : 'none';
-  $('sellmode-listings').className='btn btn-sm '+(mode==='listings'?'btn-primary':'btn-secondary');
-  $('sellmode-orders').className  ='btn btn-sm '+(mode==='orders'?'btn-primary':'btn-secondary');
+  ['listings','collections','orders'].forEach(m=>{   // v3.5: + collections
+    $('sell-'+m).style.display = mode===m ? 'block' : 'none';
+    $('sellmode-'+m).className='btn btn-sm '+(mode===m?'btn-primary':'btn-secondary');
+  });
+  if(mode==='collections' && $('csub-form').style.display!=='block') renderCollectionsView();
   if(mode==='orders' && $('osub-form').style.display!=='block') renderOrders();
   if(mode==='listings' && $('lsub-form').style.display!=='block') renderListings();
 }
@@ -4129,14 +4459,23 @@ function completeOrder(id){
   if(m.balance>0 && !confirm(o.customerName+' still owes '+fmtMoney(m.balance)+'. Mark the order complete anyway?')) return;
   o.status='completed';
   if(m.balance<=0 && !o.paidInFullAt) o.paidInFullAt=new Date().toISOString();
-  // one-of-a-kind pieces in this order are now sold (builds your price history)
-  let sold=0;
+  // v3.5: pieces sold from stock come out of stock; a piece that can't be made again is sold out
+  // at 0. The listing remembers its last sale price (price history).
+  let soldOut=0;
+  const now=new Date().toISOString();
   for(const it of o.items){
-    const l=it.listingId && listings.find(x=>x.id===it.listingId);
-    if(l && l.kind==='one_of_a_kind' && l.status!=='sold'){ l.status='sold'; l.soldPrice=money2(it.price); l.soldAt=new Date().toISOString(); saveListingRecord(l); sold++; }
+    const l=it.listingId && listings.find(x=>x.id===it.listingId); if(!l) continue;
+    const fromStock = it.fromStock===undefined ? !l.canRemake : it.fromStock;   // orders from before v3.5
+    if(fromStock){
+      const q=Number(it.qty)||1, v=it.versionId && (l.versions||[]).find(x=>x.id===it.versionId);
+      if(v) v.stock=Math.max(0,(v.stock||0)-q); else l.stockQty=Math.max(0,(l.stockQty||0)-q);
+    }
+    l.soldPrice=money2(it.price); l.soldAt=now;
+    if(!l.canRemake && totalStock(l)===0 && l.status!=='sold'){ l.status='sold'; soldOut++; }
+    saveListingRecord(l);
   }
   saveLocal(); saveOrderRecord(o);
-  showStatus('✅ Order complete'+(sold?' — '+sold+' listing'+(sold>1?'s':'')+' marked sold':''),'ok');
+  showStatus('✅ Order complete'+(soldOut?' — '+soldOut+' listing'+(soldOut>1?'s':'')+' now sold out':''),'ok');
   renderOrders(); renderListings();
 }
 
@@ -4203,11 +4542,40 @@ function updateOrderMoney(){
   el.innerHTML=`Deposit: <b>${esc(fmtMoney(m.depositDue))}</b> · Paid: <b>${esc(fmtMoney(m.paid))}</b> · Balance: <b>${esc(fmtMoney(m.balance))}</b>`+
     (orderTotalTouched&&orderItems.length&&money2(total)!==itemsTotal()?` <span style="color:var(--muted);">(items add up to ${esc(fmtMoney(itemsTotal()))} — <a href="#" onclick="orderTotalTouched=false;updateOrderMoney();return false;">use that</a>)</span>`:'');
 }
+// v3.5: which one the customer wants — a ready-made piece, a new one, or one like a version
+function orderItemChoices(l){
+  const out=[];
+  if(l.stockQty>0) out.push({ key:'stock', label:'Ready-made — '+l.stockQty+' in stock', versionId:'', fromStock:true, base:l.price });
+  if(l.canRemake || l.kind==='custom') out.push({ key:'new', label:'New — made to order', versionId:'', fromStock:false, base:l.price });
+  for(const v of l.versions||[]){
+    if(v.stock>0) out.push({ key:'v:'+v.id, label:'"'+v.label+'" — in stock', versionId:v.id, fromStock:true, base:v.price!=null?v.price:l.price });
+    else if(l.canRemake) out.push({ key:'v:'+v.id, label:'Like "'+v.label+'" — made to order', versionId:v.id, fromStock:false, base:v.price!=null?v.price:l.price });
+  }
+  if(!out.length) out.push({ key:'new', label:'New — made to order', versionId:'', fromStock:false, base:l.price });
+  return out;
+}
+const itemChoiceKey = it => it.versionId ? 'v:'+it.versionId : (it.fromStock ? 'stock' : 'new');
+function applyItemChoice(it, l, ch){
+  it.versionId=ch.versionId; it.fromStock=ch.fromStock;
+  const v=ch.versionId && (l.versions||[]).find(x=>x.id===ch.versionId);
+  it.title = v ? l.title+' — '+v.label : l.title;
+  if(ch.fromStock) it.options=[];   // already made: options don't apply
+  else if(!(it.options||[]).length) it.options=(l.options||[]).map(op=>({ name:op.name, choice:(op.choices[0]||{}).label||'', add:Number((op.choices[0]||{}).add)||0 }));
+  it.price=money2((ch.base||0)+(it.options||[]).reduce((s,x)=>s+(Number(x&&x.add)||0),0));
+}
+function setOrderItemWhich(i, key){
+  const it=orderItems[i], l=listings.find(x=>x.id===it.listingId); if(!l) return;
+  const ch=orderItemChoices(l).find(c=>c.key===key); if(!ch) return;
+  if(ch.fromStock!==it.fromStock) it.options=[];
+  applyItemChoice(it,l,ch);
+  renderOrderItems(); updateOrderMoney();
+}
 function addOrderItemFromListing(lid){
   const l=listings.find(x=>x.id===lid); if(!l) return;
-  const options=(l.options||[]).map(op=>({ name:op.name, choice:(op.choices[0]||{}).label||'', add:Number((op.choices[0]||{}).add)||0 }));
-  orderItems.push({ listingId:l.id, title:l.title, options, qty:1, price:money2((l.price||0)+options.reduce((s,x)=>s+x.add,0)) });
-  if(!$('o-due').value && l.leadTimeDays!=null) $('o-due').value=addDaysISO(l.leadTimeDays);
+  const it={ listingId:l.id, title:l.title, options:[], qty:1, price:0, versionId:'', fromStock:false };
+  applyItemChoice(it, l, orderItemChoices(l)[0]);
+  orderItems.push(it);
+  if(!$('o-due').value && !it.fromStock && l.leadTimeDays!=null) $('o-due').value=addDaysISO(l.leadTimeDays);
   if(orderItems.length===1 && l.depositPct!=null) $('o-deposit').value=l.depositPct;
   if(!$('o-fulfill').value && l.fulfillment!=='either') { $('o-fulfill').value=l.fulfillment; onOrderFulfillChg(); }
   renderOrderItems(); updateOrderMoney();
@@ -4218,14 +4586,21 @@ function setOrderItemChoice(i, k, label){
   const op=(l.options||[])[k]; if(!op) return;
   const ch=op.choices.find(c=>c.label===label)||{label:'',add:0};
   it.options[k]={ name:op.name, choice:ch.label, add:Number(ch.add)||0 };
-  it.price=money2((l.price||0)+it.options.reduce((s,x)=>s+(Number(x&&x.add)||0),0));
+  const which=orderItemChoices(l).find(c=>c.key===itemChoiceKey(it)) || { base:l.price };   // v3.5: base of the chosen version
+  it.price=money2((which.base||0)+it.options.reduce((s,x)=>s+(Number(x&&x.add)||0),0));
   renderOrderItems(); updateOrderMoney();
 }
 function renderOrderItems(){
   const el=$('o-items'); if(!el) return;
   el.innerHTML=orderItems.map((it,i)=>{
     const l=it.listingId && listings.find(x=>x.id===it.listingId);
-    const opts=l ? (l.options||[]).map((op,k)=>`
+    const chs=l ? orderItemChoices(l) : [];
+    const which=chs.length>1 ? `
+      <div style="display:flex;gap:6px;align-items:center;margin-top:4px;">
+        <span style="font-size:12px;color:var(--muted);min-width:80px;">Which one</span>
+        <select style="flex:1;" onchange="setOrderItemWhich(${i},this.value)">${chs.map(c=>`<option value="${esc(c.key)}"${c.key===itemChoiceKey(it)?' selected':''}>${esc(c.label)}${c.base!=null?' — '+esc(fmtMoney(c.base)):''}</option>`).join('')}</select>
+      </div>` : '';
+    const opts=l && !it.fromStock ? (l.options||[]).map((op,k)=>`
       <div style="display:flex;gap:6px;align-items:center;margin-top:4px;">
         <span style="font-size:12px;color:var(--muted);min-width:80px;">${esc(op.name)}</span>
         <select style="flex:1;" onchange="setOrderItemChoice(${i},${k},this.value)">${op.choices.map(c=>`<option value="${esc(c.label)}"${(it.options[k]||{}).choice===c.label?' selected':''}>${esc(c.label)}${Number(c.add)>0?' (+'+esc(fmtMoney(c.add))+')':''}</option>`).join('')}</select>
@@ -4235,7 +4610,7 @@ function renderOrderItems(){
         <input type="text" value="${esc(it.title)}" maxlength="120" placeholder="Item, e.g. Custom etched glass" oninput="orderItems[${i}].title=this.value" style="flex:1;">
         <button class="btn btn-secondary btn-sm" title="Remove" onclick="orderItems.splice(${i},1);renderOrderItems();updateOrderMoney()">🗑️</button>
       </div>
-      ${opts}
+      ${which}${opts}
       <div style="display:flex;gap:6px;align-items:center;margin-top:6px;">
         <span style="font-size:12px;color:var(--muted);">Qty</span>
         <input type="number" value="${esc(it.qty)}" min="1" max="999" step="1" inputmode="numeric" style="width:64px;" oninput="orderItems[${i}].qty=Number(this.value)||0;updateOrderMoney()">
@@ -4257,7 +4632,7 @@ function saveOrder(){
     if(!title){ showStatus('⚠️ Every item needs a name (or remove it)','err',4000); return; }
     if(!Number.isInteger(Number(it.qty)) || it.qty<1 || it.qty>999){ showStatus('⚠️ Quantity must be a whole number, 1–999','err',4000); return; }
     if(!isFinite(it.price) || it.price<0){ showStatus('⚠️ Item prices must be numbers (0 or more)','err',4000); return; }
-    items.push({ listingId:it.listingId||'', title:title.slice(0,120), options:(it.options||[]).filter(x=>x&&x.name), qty:Number(it.qty), price:money2(it.price) });
+    items.push({ listingId:it.listingId||'', title:title.slice(0,120), options:(it.options||[]).filter(x=>x&&x.name), qty:Number(it.qty), price:money2(it.price), versionId:it.versionId||'', fromStock:it.fromStock });
   }
   const total=numField('o-total'), dep=numField('o-deposit'), paid=numField('o-paid');
   if([total,paid].some(Number.isNaN)){ showStatus('⚠️ Total and paid must be numbers (0 or more)','err',4000); return; }
@@ -4304,7 +4679,7 @@ let lastSyncOkAt = 0, unusedPhotos = [], photoScanTotal = 0;
 
 // every bucket path mentioned anywhere in your data (and in changes still waiting to upload)
 function referencedPhotoPaths(){
-  const blob = JSON.stringify([projects, tools, inventory, resources, listings, orders, loadOutbox()]);
+  const blob = JSON.stringify([projects, tools, inventory, resources, listings, orders, collections, loadOutbox()]);   // v3.5: + collections (cover photos; versions are inside listings)
   const set = new Set(), re = /workshop-photos\/([^"\s|?#\\]+)/g;
   let m;
   while((m = re.exec(blob))){ let p=m[1]; try{ p=decodeURIComponent(p); }catch(e){} set.add(p); }
@@ -4407,23 +4782,27 @@ async function deleteSelectedPhotos(){
 let lastAIDraft = null;
 const SHOP_PHOTO_PREFIX = SUPABASE_URL + '/storage/v1/object/public/workshop-photos/';
 function listingPriceHistory(excludeId){
-  // v3.3: completed orders count too (made-to-order and custom work); one-of-a-kind pieces are counted by their listing
+  // v3.3: completed orders count too; v3.5: and priced versions. Pieces that can't be remade are counted by their listing.
+  const kindLabel = l => l.kind==='custom' ? 'custom' : (l.canRemake ? 'made to order' : 'one of a kind');
   const fromOrders=[];
   for(const o of orders.filter(o=>o.status==='completed')){
     for(const it of o.items){
       const l=it.listingId && listings.find(x=>x.id===it.listingId);
-      if(l && (l.kind==='one_of_a_kind' || l.id===excludeId)) continue;
-      fromOrders.push({ when:o.paidInFullAt||o.updatedAt||o.createdAt||'', line:[itemLine({...it,qty:1}), l?(l.category||'no category'):'custom order', l?LISTING_KINDS[l.kind].label.toLowerCase():'custom', 'sold $'+money2(it.price)+(o.paidInFullAt||o.createdAt?' on '+String(o.paidInFullAt||o.createdAt).slice(0,10):'')].join(' | ').slice(0,200) });
+      if(l && (!l.canRemake || l.id===excludeId)) continue;
+      fromOrders.push({ when:o.paidInFullAt||o.updatedAt||o.createdAt||'', line:[itemLine({...it,qty:1}), l?(l.category||'no category'):'custom order', l?kindLabel(l):'custom', 'sold $'+money2(it.price)+(o.paidInFullAt||o.createdAt?' on '+String(o.paidInFullAt||o.createdAt).slice(0,10):'')].join(' | ').slice(0,200) });
     }
   }
-  const fromListings=listings
-    .filter(l => l.id!==excludeId && (l.soldPrice!=null || (l.price!=null && l.status!=='draft')))
+  const others=listings.filter(l=>l.id!==excludeId);
+  const fromListings=others
+    .filter(l => (l.soldPrice!=null && !l.canRemake) || (l.price!=null && l.status!=='draft'))
     .sort((a,b) => (Date.parse(b.soldAt||b.createdAt||'')||0) - (Date.parse(a.soldAt||a.createdAt||'')||0))
-    .slice(0,40)
-    .map(l => [l.title, l.category||'no category', LISTING_KINDS[l.kind].label.toLowerCase(),
-      l.soldPrice!=null ? 'sold $'+l.soldPrice+(l.soldAt?' on '+String(l.soldAt).slice(0,10):'') : (l.priceIsFrom?'listed from $':'listed at $')+l.price
+    .map(l => [l.title, l.category||'no category', kindLabel(l),
+      l.soldPrice!=null && !l.canRemake ? 'sold $'+l.soldPrice+(l.soldAt?' on '+String(l.soldAt).slice(0,10):'') : (l.priceIsFrom?'listed from $':'listed at $')+l.price
     ].join(' | ').slice(0,200));
-  return [...fromOrders.sort((a,b)=>(Date.parse(b.when)||0)-(Date.parse(a.when)||0)).slice(0,20).map(x=>x.line), ...fromListings].slice(0,40);
+  const fromVersions=[];
+  for(const l of others.filter(l=>l.status!=='draft')) for(const v of l.versions||[]) if(v.price!=null)
+    fromVersions.push([l.title+' — '+v.label, l.category||'no category', 'version', 'priced $'+v.price].join(' | ').slice(0,200));
+  return [...fromOrders.sort((a,b)=>(Date.parse(b.when)||0)-(Date.parse(a.when)||0)).slice(0,20).map(x=>x.line), ...fromListings, ...fromVersions].slice(0,40);
 }
 function projectSummaryForAI(p){
   return [p.name, p.desc, p.wood&&('wood: '+p.wood), p.dims&&('size: '+p.dims), (p.tags||[]).length&&('tags: '+p.tags.join(', ')), p.lessons&&('notes: '+p.lessons)]
@@ -4434,16 +4813,31 @@ function optionsSummaryForAI(){
     .map(o=>String(o.name).trim()+': '+(o.choices||[]).filter(c=>String(c.label||'').trim()).map(c=>String(c.label).trim()+(Number(c.add)>0?' (+$'+Number(c.add)+')':'')).join(', '))
     .join('; ').slice(0,1000);
 }
+// v3.5: fills the form in by itself only while the description is still empty; otherwise the
+// suggestions are shown with "Use" buttons so nothing you wrote is replaced.
+function versionsSummaryForAI(){
+  return listingVersions.filter(v=>String(v.label||'').trim())
+    .map(v=>String(v.label).trim()+(v.price!=null&&isFinite(v.price)?' ($'+v.price+(v.stock>0?', '+v.stock+' in stock':'')+')':(v.stock>0?' ('+v.stock+' in stock)':'')))
+    .join('; ').slice(0,2000);
+}
+function availabilityForAI(){
+  if($('l-kind').value==='custom') return 'Custom work, quoted per request.';
+  const stock=parseInt($('l-stock').value,10)||0, vs=listingVersions.reduce((t,v)=>t+(Number(v.stock)||0),0), lead=numOrNull($('l-lead').value);
+  return [(stock+vs)+' in stock', $('l-remake').checked?'can be made again (made to order'+(lead!=null&&!Number.isNaN(lead)?', lead time about '+lead+' days':'')+')':'cannot be made again'].join('; ').slice(0,300);
+}
 async function aiDraftListing(autoApply){
   const btn=$('l-ai-btn'); if(!btn || btn.disabled) return;
+  if(autoApply===undefined || autoApply===null) autoApply=!$('l-desc').value.trim();
   const p=projects.find(x=>x.id===$('l-project').value);
   const cat=$('l-category').value==='__new' ? '' : $('l-category').value;
   const input={
     kind:$('l-kind').value, title:gv('l-title').slice(0,200), category:cat.slice(0,80),
     notes:$('l-ai-notes').value.trim().slice(0,4000), project:p?projectSummaryForAI(p):'',
-    materials:gv('l-mat-note').slice(0,500), options:$('l-kind').value==='one_of_a_kind'?'':optionsSummaryForAI(),
+    materials:gv('l-mat-note').slice(0,500), options:($('l-kind').value==='custom'||$('l-remake').checked)?optionsSummaryForAI():'',
+    availability:availabilityForAI(), versions:$('l-kind').value==='custom'?'':versionsSummaryForAI(),
     categories:allListingCats().slice(0,40),
-    photos:listingPhotos.filter(u=>typeof u==='string' && u.startsWith(SHOP_PHOTO_PREFIX) && !/[?#]/.test(u)).slice(0,3),
+    // main photos first, then the first photo of each version
+    photos:[...listingPhotos, ...listingVersions.map(v=>(v.photos||[])[0])].filter(u=>typeof u==='string' && u.startsWith(SHOP_PHOTO_PREFIX) && !/[?#]/.test(u)).filter((u,i,a)=>a.indexOf(u)===i).slice(0,3),
     history:listingPriceHistory(editingListingId)
   };
   if(!input.title && !input.notes && !input.project){ showStatus('⚠️ Add a title or a few notes for the AI first','err'); $('l-ai-notes').focus(); return; }
@@ -4497,12 +4891,16 @@ function renderAIDraft(applied){
 }
 // One tap from a completed project: a new draft is filled in for you; an existing listing
 // opens with the suggestions shown (nothing you wrote is replaced until you tap "Use").
-async function aiListFromProject(pid){
+// v3.5 (Ed: "it doesn't wait for me"): opens the listing with the project's notes in the AI box
+// and waits — add details, then tap "Write description & suggest price".
+function aiListFromProject(pid){
   const p=projects.find(x=>x.id===pid); if(!p) return;
-  const existing=listings.find(l=>l.projectId===pid && l.status!=='archived');
+  const existing=listingForProject(pid);
   listFromProject(pid);
   if(!existing){ $('l-ai-notes').value=(p.desc||'').slice(0,4000); $('l-desc').value=''; }
-  await aiDraftListing(!existing);
+  $('l-ai-box').scrollIntoView({ block:'start' });
+  try{ $('l-ai-notes').focus(); }catch(e){}
+  showStatus('🤖 Add any details for the AI, then tap "Write description"','ok',5000);
 }
 
 // Version label (v2.0: fixed label instead of the file's last-modified date)

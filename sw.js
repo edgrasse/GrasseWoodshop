@@ -10,8 +10,9 @@
 // v17 — app v3.2 (Dec 3, 2026): Phase 2c, AI listing helper (Worker Session 11)
 // v18 — app v3.3 (Dec 3, 2026): Phase 2d, quotes & orders
 // v19 — app v3.4 (Dec 3, 2026): Phase 2e, computer layout + unused-photo cleanup (Worker Session 12)
+// v20 — app v3.5 (Dec 4, 2026): Phase 2f, store model: availability, versions, collections (Worker Session 13)
 
-const CACHE_VERSION = 'egcw-v19';
+const CACHE_VERSION = 'egcw-v20';
 const IMAGE_CACHE = 'egcw-images-v1';
 const APP_SHELL = [
   '/GrasseWoodshop/woodworking-app.html',
