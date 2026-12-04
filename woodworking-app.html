@@ -286,6 +286,21 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 @media (min-width:500px) {
   body,.app-header,.tab-nav { max-width:480px; margin-left:auto; margin-right:auto; }
 }
+/* v3.4: computer layout — wider app, lists of cards in columns, forms at a comfortable width.
+   Only on wide screens; phones are unchanged. */
+@media (min-width:900px) {
+  body,.app-header,.tab-nav { max-width:1200px; }
+  .section { padding:18px 26px; }
+  #plist-planned, #plist-ideas, #plist-progress, #plist-completed, #listing-list, #order-list {
+    display:grid; grid-template-columns:repeat(auto-fill,minmax(340px,1fr)); gap:14px; align-items:start;
+  }
+  #plist-planned > *, #plist-ideas > *, #plist-progress > *, #plist-completed > *, #listing-list > *, #order-list > * { margin-bottom:0; }
+  #plist-planned > .card, #plist-ideas > .card, #plist-progress > .card, #plist-completed > .card,
+  .empty-state { grid-column:1 / -1; }
+  #lsub-form, #osub-form, #section-resources, #section-advisor, #section-account { max-width:820px; margin-left:auto; margin-right:auto; }
+  #section-shop { max-width:980px; margin-left:auto; margin-right:auto; }
+  .search-bar { max-width:560px; }
+}
 </style>
 </head>
 <body>
@@ -1097,6 +1112,13 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
       <button class="btn btn-primary" onclick="exportAllCSV()" style="font-size:12px;">⬇️ Export All</button>
     </div>
   </div>
+  <!-- v3.4: unused photo cleanup -->
+  <div class="card" id="photo-clean-card">
+    <div class="card-title">🧹 Unused photos</div>
+    <p style="font-size:12.5px;color:var(--muted);margin-bottom:10px;line-height:1.5;">Finds photos in storage that no project, tool, supply, resource, listing or order uses any more. It syncs first. Photos from the last 24 hours and the Import queue are never included. Nothing is deleted until you tick photos and confirm.</p>
+    <button class="btn btn-secondary btn-sm" id="pc-find-btn" onclick="findUnusedPhotos()">🔍 Find unused photos</button>
+    <div id="pc-result"></div>
+  </div>
 </div>
 
 <!-- LESSONS MODAL -->
@@ -1137,7 +1159,7 @@ input[type="checkbox"] { width:18px; height:18px; accent-color:var(--accent); cu
 const WORKER_URL    = "https://egcw-proxy.ed-53c.workers.dev";
 const SUPABASE_URL  = "https://boousgzchnrrhrlyhday.supabase.co"; // proxied through Worker
 const STORAGE_KEY   = 'egcw_v5'; // bumped to clear duplicate data from previous builds
-const APP_VERSION   = 'v3.3';   // Phase 2d: quotes & orders. Needs Worker Session 11 + EGCW_3_Shop.sql
+const APP_VERSION   = 'v3.4';   // Phase 2e: computer layout, unused-photo cleanup. Needs Worker Session 12
 
 // ════════════════════════════════════════════════════════════════
 // SHOP LOCATIONS (v2.3) — the ONE list every location dropdown is built from.
@@ -1483,6 +1505,7 @@ async function doSync() {
     }
     saveLocal();
     showSyncBanners('done');
+    lastSyncOkAt = Date.now();   // v3.4: the unused-photo finder needs a fresh, complete sync
     renderAll();
 
     checkMaintNotifications();   // v2.1: never throws, at most once a day
@@ -4265,6 +4288,117 @@ function saveOrder(){
   const group=Object.keys(ORDER_GROUPS).find(g=>ORDER_GROUPS[g].includes(status));
   showStatus((idx>=0?'✅ Order updated':'✅ Saved')+(group!==activeOTab?' — it\'s in '+$('otab-'+group).textContent.replace(/\(\d+\)/,'').trim():''),'ok');
   showOTab(group);
+}
+
+// ════════════════════════════════════════════════════════════════
+// UNUSED PHOTOS (v3.4, Phase 2e) — Account tab
+// Finds photos in projects/, tools/ and supplies/ that nothing in the app points to.
+// Safety: a fresh sync must finish with nothing waiting to upload; the Import queue (imports/)
+// and anything from the last 24 hours are never included; photos are only deleted after you
+// tick them and confirm; the list is re-checked against your data right before deleting; and
+// if most photos look unused, deleting is blocked (that would mean something is wrong).
+// ════════════════════════════════════════════════════════════════
+const PHOTO_FOLDERS = ['projects/','tools/','supplies/'];
+const PHOTO_GRACE_MS = 24*60*60*1000;
+let lastSyncOkAt = 0, unusedPhotos = [], photoScanTotal = 0;
+
+// every bucket path mentioned anywhere in your data (and in changes still waiting to upload)
+function referencedPhotoPaths(){
+  const blob = JSON.stringify([projects, tools, inventory, resources, listings, orders, loadOutbox()]);
+  const set = new Set(), re = /workshop-photos\/([^"\s|?#\\]+)/g;
+  let m;
+  while((m = re.exec(blob))){ let p=m[1]; try{ p=decodeURIComponent(p); }catch(e){} set.add(p); }
+  return set;
+}
+function photoPublicUrl(path){ return SHOP_PHOTO_PREFIX + path.split('/').map(encodeURIComponent).join('/'); }
+async function listPhotoFolder(prefix){
+  const out=[];
+  for(let offset=0; offset<=20000; offset+=1000){
+    const res=await workerFetch(WORKER_URL+'/supabase',{ method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ action:'storage-list', bucket:'workshop-photos', prefix, offset }) });
+    const d=await res.json().catch(()=>null);
+    if(!res.ok || !Array.isArray(d)) throw new Error((d&&d.error)||('could not list '+prefix+' (status '+res.status+')'));
+    for(const f of d) if(f && f.id && f.name && f.name!=='.emptyFolderPlaceholder') out.push({ path:prefix+f.name, size:Number(f.metadata&&f.metadata.size)||0, created:Date.parse(f.created_at||f.updated_at||'')||0 });
+    if(d.length<1000) return out;
+  }
+  throw new Error('more than 20,000 files in '+prefix);
+}
+function fmtBytes(n){ return n>=1048576 ? (n/1048576).toFixed(1)+' MB' : Math.max(1,Math.round(n/1024))+' KB'; }
+
+async function findUnusedPhotos(){
+  const btn=$('pc-find-btn'), out=$('pc-result'); if(btn.disabled) return;
+  btn.disabled=true; unusedPhotos=[];
+  const fail=msg=>{ out.innerHTML=`<div style="color:var(--red);font-size:12.5px;margin-top:8px;">⚠️ ${esc(msg)}</div>`; };
+  try{
+    out.innerHTML='<div style="font-size:12.5px;margin-top:8px;">⏳ Syncing first, so the app knows every photo you use…</div>';
+    const start=Date.now();
+    await syncFromSupabase();
+    const waiting=loadOutbox().length;
+    if(waiting) return fail(waiting+' change'+(waiting>1?'s are':' is')+' still waiting to upload. Try again once '+(waiting>1?'they are':'it is')+' sent.');
+    if(lastSyncOkAt<start) return fail('Sync did not finish, so it is not safe to look for unused photos. Fix the sync first (see the message at the top).');
+    if(!projects.length) return fail('No projects loaded — nothing to compare against.');
+    out.innerHTML='<div style="font-size:12.5px;margin-top:8px;">⏳ Checking the photos in storage…</div>';
+    const refs=referencedPhotoPaths();
+    let files=[];
+    for(const f of PHOTO_FOLDERS) files=files.concat(await listPhotoFolder(f));
+    const cutoff=Date.now()-PHOTO_GRACE_MS;
+    photoScanTotal=files.length;
+    unusedPhotos=files.filter(f=>!refs.has(f.path) && f.created && f.created<cutoff).sort((a,b)=>a.created-b.created);
+    renderUnusedPhotos();
+  } catch(e){
+    fail('Could not check the photos: '+(e&&e.message||e)+'. Nothing was deleted.');
+  } finally { btn.disabled=false; }
+}
+function photoScanLooksWrong(){ return photoScanTotal>20 && unusedPhotos.length>0.9*photoScanTotal; }
+function renderUnusedPhotos(){
+  const out=$('pc-result'); if(!out) return;
+  const total=unusedPhotos.reduce((s,f)=>s+f.size,0);
+  if(!unusedPhotos.length){ out.innerHTML=`<div style="font-size:12.5px;margin-top:8px;">✅ Checked ${photoScanTotal} photos — every one is in use (or added in the last 24 hours). Nothing to clean up.</div>`; return; }
+  const wrong=photoScanLooksWrong();
+  out.innerHTML=`<div style="font-size:12.5px;margin-top:8px;">Checked <b>${photoScanTotal}</b> photos. <b>${unusedPhotos.length}</b> aren't used by anything in the app (${esc(fmtBytes(total))}).</div>
+    ${wrong?`<div style="color:var(--red);font-weight:700;font-size:12.5px;margin-top:6px;">⛔ That's most of your photos, which suggests something is wrong. Deleting is turned off — please tell Claude.</div>`:
+    `<div style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;">
+      <button class="btn btn-secondary btn-sm" onclick="tickAllPhotos(true)">Select all</button>
+      <button class="btn btn-secondary btn-sm" onclick="tickAllPhotos(false)">Select none</button>
+      <button class="btn btn-sm" style="background:var(--red);color:white;" id="pc-del-btn" onclick="deleteSelectedPhotos()">🗑️ Delete selected (0)</button>
+    </div>`}
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:6px;">
+      ${unusedPhotos.map((f,i)=>`<label style="display:block;border:1px solid var(--border);border-radius:8px;padding:4px;cursor:pointer;font-size:10.5px;color:var(--muted);background:var(--white);">
+        <img src="${esc(photoPublicUrl(f.path))}" loading="lazy" style="width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px;display:block;" onerror="this.style.visibility='hidden'">
+        <div style="display:flex;align-items:center;gap:4px;margin-top:3px;">${wrong?'':`<input type="checkbox" class="pc-tick" data-i="${i}" onchange="updatePhotoDelBtn()" style="width:auto;">`}<span>${esc(f.path.split('/')[0])} · ${esc(new Date(f.created).toLocaleDateString())} · ${esc(fmtBytes(f.size))}</span></div>
+      </label>`).join('')}
+    </div>`;
+}
+function tickedPhotos(){ return [...document.querySelectorAll('.pc-tick:checked')].map(c=>unusedPhotos[Number(c.dataset.i)]).filter(Boolean); }
+function updatePhotoDelBtn(){ const b=$('pc-del-btn'); if(b) b.textContent='🗑️ Delete selected ('+tickedPhotos().length+')'; }
+function tickAllPhotos(on){ document.querySelectorAll('.pc-tick').forEach(c=>{ c.checked=on; }); updatePhotoDelBtn(); }
+async function deleteSelectedPhotos(){
+  if(photoScanLooksWrong()) return;
+  const sel=tickedPhotos();
+  if(!sel.length){ showStatus('Tick the photos to delete first',''); return; }
+  const size=sel.reduce((s,f)=>s+f.size,0);
+  if(!confirm('Permanently delete '+sel.length+' photo'+(sel.length>1?'s':'')+' ('+fmtBytes(size)+')?\n\nThis cannot be undone.')) return;
+  // last check: anything that is in use now (e.g. just saved on this device) is kept
+  const refs=referencedPhotoPaths();
+  const paths=sel.map(f=>f.path).filter(p=>!refs.has(p) && PHOTO_FOLDERS.some(f=>p.startsWith(f)));
+  const kept=sel.length-paths.length;
+  let done=0;
+  try{
+    for(let i=0;i<paths.length;i+=100){
+      const batch=paths.slice(i,i+100);
+      const res=await workerFetch(WORKER_URL+'/supabase',{ method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({ action:'storage-delete', bucket:'workshop-photos', fileName:batch }) });
+      const d=await res.json().catch(()=>({}));
+      if(!res.ok || d.status!=='ok') throw new Error(typeof d.error==='string'?d.error:('status '+res.status));
+      done+=batch.length;
+    }
+    showStatus('🗑️ Deleted '+done+' photo'+(done===1?'':'s')+(kept?' ('+kept+' kept — now in use)':''),'ok',4000);
+  } catch(e){
+    showStatus('⚠️ Deleted '+done+', then it stopped: '+(e&&e.message||e),'err',6000);
+  }
+  const gone=new Set(paths.slice(0,done));
+  unusedPhotos=unusedPhotos.filter(f=>!gone.has(f.path)); photoScanTotal-=gone.size;
+  renderUnusedPhotos();
 }
 
 // ── v3.2: AI listing helper — writes the title and description, suggests a price.
